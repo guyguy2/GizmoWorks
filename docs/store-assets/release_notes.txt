@@ -1,0 +1,5 @@
+Initial 1.0.0 release of Gizmo Works:
+- 30 chain-reaction contraption puzzles across 5 themed workshops plus Freeform Sandbox with 6 save slots
+- 25 interactive parts, tap-to-connect wiring, +44u thumb drag offset, 8u snap grid, and 20-step Undo/Redo
+- Assisted trajectory preview, 2-stage hints, audio modes, haptics, and Reduced Motion
+- 100% offline, zero ads, and zero tracking

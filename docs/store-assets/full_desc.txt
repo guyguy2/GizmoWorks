@@ -1,0 +1,18 @@
+Gizmo Works is a 16-bit physics contraption puzzle game built from the ground up for Android touchscreens. Place ramps, gears, belts, fans, ropes, pulleys, candles, and rockets, then pull the simulation lever to trigger your chain reaction.
+
+CAMPAIGN & SANDBOX
+- 30 Handcrafted Puzzles across 5 themed workshops: Tinker's Bench, Belts & Gears, Pulleys & Air, Sparks & Rockets, and Mad Inventor's Lab.
+- 25 Interactive Parts + Fixed Terrain: combine balls, balloons, seesaws, trampolines, dominoes, conveyor belts, brass gears, electric motors, hamster generators, bellows, boxing gloves, scissors, candles, bottle rockets, wall switches, and workshop lamps.
+- Environmental Physics: experiment with Zero-G, Moon, Earth, and Heavy gravity alongside Thin, Normal, and Dense air pressure.
+- Freeform Sandbox: build anything with unlimited parts, 3 starter blueprints, and 6 local save slots.
+
+TOUCH-FIRST ENGINEERING CONTROLS
+- Precision Thumb Drag Offset: parts float above your fingertip with a cyan anchor crosshair so your finger never blocks ramp angles or drop alignment.
+- Tap-to-Connect Wiring: tap Ropes, Fan Belts, or Circuit Links and tap glowing compatible sockets without awkward edge-to-edge drags.
+- Selection Bar & Undo/Redo: rotate in 15-degree steps, flip, 4-unit micro-nudge, snap to an 8-unit grid, fast-forward 2x, and step through 20 levels of Undo/Redo.
+- Assisted or Classic Modes: toggle 1.0-second dotted trajectory previews, two-stage puzzle hints, audio modes, haptics, and Reduced Motion.
+
+100% OFFLINE & AD-FREE
+Zero ads, zero accounts, zero tracking, and zero internet permission required. Your campaign stars and sandbox blueprints stay privately on your device.
+
+Source code & feedback: https://github.com/guyguy2/GizmoWorks
