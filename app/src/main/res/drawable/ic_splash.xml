@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep workshop badge circle inside 2/3 circular safe zone -->
+    <path
+        android:fillColor="#11182C"
+        android:pathData="M54,22 A32,32 0 1,0 54,86 A32,32 0 1,0 54,22 Z" />
+    <!-- Cyan blueprint ring accent -->
+    <path
+        android:fillColor="#22D3EE"
+        android:pathData="M54,24 A30,30 0 1,0 54,84 A30,30 0 1,0 54,24 Z M54,26.5 A27.5,27.5 0 1,1 54,81.5 A27.5,27.5 0 1,1 54,26.5 Z" />
+    <!-- Brass 8-tooth workshop gear (centered at 54,54) -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M51,32 L57,32 L58,37 L63,39 L67,36 L71,40 L68,45 L70,50 L75,51 L75,57 L70,58 L68,63 L71,67 L67,71 L62,68 L57,70 L56,75 L50,75 L49,70 L44,68 L40,71 L36,67 L39,62 L37,57 L32,56 L32,50 L37,49 L39,44 L36,40 L40,36 L45,39 L50,37 Z M54,43 A11,11 0 1,0 54,65 A11,11 0 1,0 54,43 Z" />
+    <!-- Glowing workshop bulb / spark core -->
+    <path
+        android:fillColor="#34D399"
+        android:pathData="M54,46 A8,8 0 1,0 54,62 A8,8 0 1,0 54,46 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M52,49 L56,49 L53,54 L57,54 L52,60 L53.5,55 L50,55 Z" />
+</vector>
