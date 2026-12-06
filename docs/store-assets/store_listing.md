@@ -1,4 +1,4 @@
-# Gizmo Works - Google Play Store Listing & App Content Reference (`en-US`)
+# Contraption Works - Google Play Store Listing & App Content Reference (`en-US`)
 
 - **Package:** `com.happypuppy.gizmoworks`
 - **App type:** Game · Free
@@ -11,9 +11,9 @@
 
 ## 1. Main Store Listing (`en-US`)
 
-### App name (11 / 30 chars)
+### App name (17 / 30 chars)
 ```text
-Gizmo Works
+Contraption Works
 ```
 
 ### Short description (75 / 80 chars)
@@ -22,7 +22,7 @@ See `short_desc.txt`.
 ### Full description (~1,825 / 4,000 chars)
 See `full_desc.txt`.
 
-### Release notes for `1.0.0 (1)` (~330 / 500 chars)
+### Release notes for `1.0.1 (2)` (~168 / 500 chars)
 See `release_notes.txt`.
 
 ---

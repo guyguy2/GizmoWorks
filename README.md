@@ -1,10 +1,10 @@
-# Gizmo Works
+# Contraption Works
 
 A 16-bit libGDX (Kotlin) Rube Goldberg contraption puzzle game inspired by Dynamix / Sierra On-Line's *The Incredible Machine* (1992-1995), built from the ground up for Android touchscreens.
 
 ## Heritage & Mobile Touch Controls
 
-*The Incredible Machine* defined the chain-reaction contraption genre with constrained Parts Bins, a `BLUEPRINT` vs `SIMULATING` toggle lever, environmental gravity and air pressure modifiers, and an open-ended Freeform Sandbox. **Gizmo Works** adapts every desktop mechanic cleanly for mobile touchscreens:
+*The Incredible Machine* defined the chain-reaction contraption genre with constrained Parts Bins, a `BLUEPRINT` vs `SIMULATING` toggle lever, environmental gravity and air pressure modifiers, and an open-ended Freeform Sandbox. **Contraption Works** adapts every desktop mechanic cleanly for mobile touchscreens:
 
 - **+44 u Upward Thumb Drag Offset:** Dragged parts float 44 virtual units above your fingertip with a cyan anchor crosshair underneath so fingers never obscure ramp angles or drop alignments.
 - **Auto-Collapsing Right Parts Dock:** A 152 u two-column bin (`>= 56 x 56 u` tiles) that collapses into a 36 u edge tab as soon as a drag enters the playfield, expanding again on drop.

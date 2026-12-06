@@ -716,7 +716,7 @@ class WorkshopHudAndModals(
             tmpColor.set(GameUiPalette.TEXT_SECONDARY.r, GameUiPalette.TEXT_SECONDARY.g, GameUiPalette.TEXT_SECONDARY.b, fgAlpha)
             GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HAPPY PUPPY APPS PRESENTS", cx, 212f, 0.38f, tmpColor)
             tmpColor.set(GameUiPalette.ACCENT_WARN.r, GameUiPalette.ACCENT_WARN.g, GameUiPalette.ACCENT_WARN.b, fgAlpha)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "GIZMO WORKS", cx, 166f, 0.72f, tmpColor)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, 166f, 0.72f, tmpColor)
             tmpColor.set(GameUiPalette.TEXT_SECONDARY.r, GameUiPalette.TEXT_SECONDARY.g, GameUiPalette.TEXT_SECONDARY.b, fgAlpha * 0.85f)
             GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "TAP TO SKIP", cx, 64f, 0.34f, tmpColor)
             batch.end()
@@ -1002,7 +1002,7 @@ class WorkshopHudAndModals(
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "GIZMO WORKS", cx, modalCard.y + 382f, 0.72f, GameUiPalette.ACCENT_WARN)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 382f, 0.72f, GameUiPalette.ACCENT_WARN)
         GameUiPrimitives.drawCenteredText(
             batch, sprites.font, layout,
             "16-BIT CONTRAPTION WORKSHOP  |  STARS: ${progress.totalStars} / 90",
@@ -1328,7 +1328,7 @@ class WorkshopHudAndModals(
         val cx = modalCard.x + modalCard.w * 0.5f
         batch.draw(logo, cx - lw * 0.5f, modalCard.y + 292f, lw, lh)
 
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "GIZMO WORKS", cx, modalCard.y + 264f, 0.46f, GameUiPalette.ACCENT_WARN)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 264f, 0.46f, GameUiPalette.ACCENT_WARN)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE", cx, modalCard.y + 224f, 0.30f, GameUiPalette.TEXT_PRIMARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline-first - No data collected", cx, modalCard.y + 188f, 0.30f, GameUiPalette.ACCENT_SUCCESS)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HappyPuppyApps", cx, modalCard.y + 158f, 0.28f, GameUiPalette.TEXT_SECONDARY)

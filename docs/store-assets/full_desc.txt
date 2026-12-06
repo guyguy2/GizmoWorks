@@ -1,4 +1,4 @@
-Gizmo Works is a 16-bit physics contraption puzzle game built from the ground up for Android touchscreens. Place ramps, gears, belts, fans, ropes, pulleys, candles, and rockets, then pull the simulation lever to trigger your chain reaction.
+Contraption Works is a 16-bit physics contraption puzzle game built from the ground up for Android touchscreens. Place ramps, gears, belts, fans, ropes, pulleys, candles, and rockets, then pull the simulation lever to trigger your chain reaction.
 
 CAMPAIGN & SANDBOX
 - 30 Handcrafted Puzzles across 5 themed workshops: Tinker's Bench, Belts & Gears, Pulleys & Air, Sparks & Rockets, and Mad Inventor's Lab.
