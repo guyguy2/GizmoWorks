@@ -10,7 +10,12 @@ object WorkshopTheme {
     const val BG_CANVAS = 0x0B1020
     const val SURFACE_HUD = 0x11182C
     const val SURFACE_CARD_ELEVATED = 0x18223D
+    const val SURFACE_PRESSED = 0x10182E
+    const val SURFACE_DISABLED = 0x0E1528
     const val BORDER_SUBTLE = 0x2B3A5C
+    const val BUTTON_OUTLINE = 0x101420
+    const val BUTTON_BEVEL_LIGHT = 0x475B82
+    const val BUTTON_BEVEL_DARK = 0x0A0F1D
     const val SCRIM_MODAL = 0x070B16
 
     const val TEXT_PRIMARY = 0xF8FAFC
@@ -38,5 +43,146 @@ object WorkshopTheme {
         val lighter = maxOf(l1, l2)
         val darker = minOf(l1, l2)
         return (lighter + 0.05) / (darker + 0.05)
+    }
+}
+
+/**
+ * Pure-Kotlin accessibility & minimum touch-target contract for Workshop controls.
+ */
+data class UiControlSpec(
+    val id: String,
+    val contentDescription: String,
+    val iconOnly: Boolean,
+    val minWidth: Float = 48f,
+    val minHeight: Float = 48f,
+)
+
+/**
+ * Canonical registry of icon-only Workshop controls, accessible content descriptions,
+ * and shared HUD sizing metrics (zero android.* or com.badlogic.gdx.* imports).
+ */
+object WorkshopUiControls {
+    const val MIN_TOUCH_TARGET = 48f
+    const val TOP_HUD_BTN_SIZE = 48f
+    const val TOP_HUD_PLAY_W = 64f
+    const val TOP_HUD_GAP = 8f
+    const val TOP_HUD_RIGHT_MARGIN = 8f
+    const val TOP_HUD_TITLE_MIN_WIDTH = 360f
+
+    // Top Workshop HUD
+    val PLAY_STOP = UiControlSpec("play_stop", "Play simulation", iconOnly = true, minWidth = TOP_HUD_PLAY_W, minHeight = MIN_TOUCH_TARGET)
+    val STOP_SIM = UiControlSpec("stop_sim", "Stop simulation", iconOnly = true, minWidth = TOP_HUD_PLAY_W, minHeight = MIN_TOUCH_TARGET)
+    val PAUSE = UiControlSpec("pause", "Pause workshop", iconOnly = true)
+    val UNDO = UiControlSpec("undo", "Undo", iconOnly = true)
+    val REDO = UiControlSpec("redo", "Redo", iconOnly = true)
+    val GRID = UiControlSpec("grid", "Toggle snap grid", iconOnly = true)
+    val FIT = UiControlSpec("fit", "Fit camera", iconOnly = true)
+    val HINT = UiControlSpec("hint", "Hint", iconOnly = true)
+    val BLUEPRINT = UiControlSpec("blueprint", "Toggle blueprint ghost", iconOnly = true, minWidth = 52f, minHeight = MIN_TOUCH_TARGET)
+    val DISMISS_HINT = UiControlSpec("dismiss_hint", "Dismiss hint", iconOnly = true)
+    val ENV = UiControlSpec("env", "Sandbox environment", iconOnly = true)
+    val SLOTS = UiControlSpec("slots", "Sandbox save slots", iconOnly = true)
+    val SPEED = UiControlSpec("speed", "Toggle 2x speed", iconOnly = true)
+
+    // Contextual Selection Bar
+    val ROT_CCW = UiControlSpec("rot_ccw", "Rotate counter-clockwise", iconOnly = true)
+    val ROT_CW = UiControlSpec("rot_cw", "Rotate clockwise", iconOnly = true)
+    val FLIP = UiControlSpec("flip", "Flip horizontally", iconOnly = true)
+    val NUDGE_LEFT = UiControlSpec("nudge_left", "Nudge left", iconOnly = true)
+    val NUDGE_UP = UiControlSpec("nudge_up", "Nudge up", iconOnly = true)
+    val NUDGE_DOWN = UiControlSpec("nudge_down", "Nudge down", iconOnly = true)
+    val NUDGE_RIGHT = UiControlSpec("nudge_right", "Nudge right", iconOnly = true)
+    val LINK = UiControlSpec("link", "Connect wire or belt", iconOnly = true)
+    val DELETE = UiControlSpec("delete", "Delete selected part", iconOnly = true)
+
+    // Parts Dock
+    val DOCK_PREV = UiControlSpec("dock_prev", "Previous parts page", iconOnly = true, minWidth = 64f, minHeight = MIN_TOUCH_TARGET)
+    val DOCK_NEXT = UiControlSpec("dock_next", "Next parts page", iconOnly = true, minWidth = 64f, minHeight = MIN_TOUCH_TARGET)
+
+    // Title Utility Bar & Navigation
+    val HELP = UiControlSpec("help", "How to tinker", iconOnly = true, minWidth = 84f, minHeight = 52f)
+    val SETTINGS = UiControlSpec("settings", "Settings", iconOnly = true, minWidth = 84f, minHeight = 52f)
+    val INFO = UiControlSpec("info", "About", iconOnly = true, minWidth = 84f, minHeight = 52f)
+    val BACK = UiControlSpec("back", "Back", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
+
+    // Pause & Solved Modals
+    val RESUME = UiControlSpec("resume", "Resume", iconOnly = true, minWidth = 240f, minHeight = 56f)
+    val RESET = UiControlSpec("reset", "Reset blueprint", iconOnly = true, minWidth = 56f, minHeight = 56f)
+    val CHAPTERS = UiControlSpec("chapters", "Chapters", iconOnly = true, minWidth = 56f, minHeight = 56f)
+    val HOME = UiControlSpec("home", "Home", iconOnly = true, minWidth = 56f, minHeight = 56f)
+    val NEXT = UiControlSpec("next", "Next puzzle", iconOnly = true, minWidth = 240f, minHeight = 56f)
+    val REPLAY = UiControlSpec("replay", "Replay puzzle", iconOnly = true, minWidth = 108f, minHeight = 52f)
+    val EDIT_BLUEPRINT = UiControlSpec("edit_blueprint", "Edit blueprint", iconOnly = true, minWidth = 108f, minHeight = 52f)
+
+    // Sheet Controls
+    val CLOSE = UiControlSpec("close", "Close", iconOnly = true, minWidth = 52f, minHeight = MIN_TOUCH_TARGET)
+    val SAVE_SLOT = UiControlSpec("save_slot", "Save to slot", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
+    val LOAD_SLOT = UiControlSpec("load_slot", "Load from slot", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
+
+    val ALL: List<UiControlSpec> = listOf(
+        PLAY_STOP,
+        STOP_SIM,
+        PAUSE,
+        UNDO,
+        REDO,
+        GRID,
+        FIT,
+        HINT,
+        BLUEPRINT,
+        DISMISS_HINT,
+        ENV,
+        SLOTS,
+        SPEED,
+        ROT_CCW,
+        ROT_CW,
+        FLIP,
+        NUDGE_LEFT,
+        NUDGE_UP,
+        NUDGE_DOWN,
+        NUDGE_RIGHT,
+        LINK,
+        DELETE,
+        DOCK_PREV,
+        DOCK_NEXT,
+        HELP,
+        SETTINGS,
+        INFO,
+        BACK,
+        RESUME,
+        RESET,
+        CHAPTERS,
+        HOME,
+        NEXT,
+        REPLAY,
+        EDIT_BLUEPRINT,
+        CLOSE,
+        SAVE_SLOT,
+        LOAD_SLOT,
+    )
+
+    private val byIdMap: Map<String, UiControlSpec> = ALL.associateBy { it.id }
+
+    fun byId(id: String): UiControlSpec? = byIdMap[id]
+
+    /**
+     * Pure-Kotlin top HUD geometry check matching WorkshopHudAndModals.layoutTopHud().
+     * Returns the left X coordinate of the leftmost button on the top HUD bar.
+     */
+    fun topHudLeftmostButtonX(worldW: Float, sandboxMode: Boolean, isZoomed: Boolean): Float {
+        var x = worldW - TOP_HUD_RIGHT_MARGIN
+        x -= TOP_HUD_BTN_SIZE // Pause
+        x -= TOP_HUD_GAP + TOP_HUD_PLAY_W // Play/Stop
+        x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Speed
+        x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Hint or Env
+        if (sandboxMode) {
+            x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Slots
+        }
+        x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Grid
+        x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Redo
+        x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Undo
+        if (isZoomed) {
+            x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Fit
+        }
+        return x
     }
 }

@@ -13,9 +13,10 @@ import kotlin.math.max
  * (zero pillarboxes) plus playfield frame and optional 8u blueprint grid.
  */
 class WorkshopBackdropRenderer(private val sprites: WorkshopSprites) {
-    private val gridColor = Color(0.133f, 0.827f, 0.933f, 0.08f)
-    private val frameBorderColor = Color(0.169f, 0.227f, 0.361f, 0.85f)
-    private val playfieldTint = Color(0.035f, 0.055f, 0.110f, 0.22f)
+    private val gridColor = Color(0.133f, 0.827f, 0.933f, 0.09f)
+    private val frameOuterColor = Color(0.063f, 0.078f, 0.125f, 0.92f)
+    private val frameBorderColor = Color(0.32f, 0.44f, 0.64f, 0.88f)
+    private val playfieldTint = Color(0.035f, 0.055f, 0.110f, 0.14f)
 
     fun renderBackdropAndGrid(
         batch: SpriteBatch,
@@ -29,7 +30,7 @@ class WorkshopBackdropRenderer(private val sprites: WorkshopSprites) {
     ) {
         val tex = sprites.backdrops[theme] ?: sprites.backdrops.getValue(BackdropTheme.WOOD)
         batch.begin()
-        batch.setColor(0.94f, 0.94f, 0.96f, 1f)
+        batch.setColor(0.98f, 0.98f, 1f, 1f)
         val scale = max(worldW / tex.width.toFloat(), worldH / tex.height.toFloat())
         val drawW = tex.width * scale
         val drawH = tex.height * scale
@@ -75,6 +76,13 @@ class WorkshopBackdropRenderer(private val sprites: WorkshopSprites) {
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Line)
+        shapes.color = frameOuterColor
+        shapes.rect(
+            WorkshopConstants.PLAYFIELD_LEFT - 1f,
+            WorkshopConstants.PLAYFIELD_BOTTOM - 1f,
+            WorkshopConstants.PLAYFIELD_W + 2f,
+            WorkshopConstants.PLAYFIELD_H + 2f,
+        )
         shapes.color = frameBorderColor
         shapes.rect(
             WorkshopConstants.PLAYFIELD_LEFT,

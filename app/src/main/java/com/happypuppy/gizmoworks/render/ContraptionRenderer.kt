@@ -406,8 +406,15 @@ class ContraptionRenderer(
                 val tex = sprites.iconFor(p.type)
                 drawCenteredSprite(batch, tex, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.rotationVisualDeg, false)
             }
+            PartType.BALLOON -> {
+                val tex = sprites.balloon
+                val aspect = tex.width.toFloat() / tex.height.coerceAtLeast(1).toFloat()
+                val drawH = 44f
+                val drawW = drawH * aspect
+                drawCenteredSprite(batch, tex, p.x, p.y - 2f, drawW, drawH, p.angleDeg, false)
+            }
             PartType.SEESAW -> {
-                drawCenteredSprite(batch, sprites.seesawFulcrum, p.x, p.y - 10f, 30f, 26f, 0f, false)
+                drawCenteredSprite(batch, sprites.seesawFulcrum, p.x, p.y - 11f, 30f, 26f, 0f, false)
                 drawCenteredSprite(batch, sprites.seesawPlank, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.angleDeg, p.flipped)
             }
             PartType.BRASS_GEAR,
@@ -418,32 +425,42 @@ class ContraptionRenderer(
             PartType.HAMSTER_WHEEL -> {
                 drawCenteredSprite(batch, sprites.hamsterCage, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.rotationVisualDeg, false)
                 val runnerTex = if (!p.powered || ((animClock * 10f).toInt() % 2 == 0)) sprites.hamsterRunner1 else sprites.hamsterRunner2
-                drawCenteredSprite(batch, runnerTex, p.x, p.y - 6f, 28f, 24f, 0f, p.flipped)
+                drawCenteredSprite(batch, runnerTex, p.x, p.y - 7f, 32f, 20f, 0f, p.flipped)
             }
             PartType.ELECTRIC_FAN -> {
-                drawCenteredSprite(batch, sprites.electricFan, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.angleDeg, false)
+                drawCenteredSprite(batch, sprites.electricFan, p.x, p.y, p.effectiveWidth, p.effectiveHeight * 0.85f, p.angleDeg, false)
                 val bladeRot = if (p.powered) animClock * 720f else p.angleDeg
                 val rad = p.angleDeg * (PI.toFloat() / 180f)
-                drawCenteredSprite(batch, sprites.fanBlades, p.x + cos(rad) * 14f, p.y + sin(rad) * 14f, 28f, 28f, bladeRot, false)
+                drawCenteredSprite(batch, sprites.fanBlades, p.x + cos(rad) * 16f, p.y + sin(rad) * 16f, 28f, 28f, bladeRot, false)
             }
             PartType.SCISSORS -> {
                 val tex = if (p.triggerFired) sprites.scissorsShut else sprites.scissorsOpen
-                drawCenteredSprite(batch, tex, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.angleDeg, p.flipped)
+                val drawW = 46f
+                val drawH = drawW * (tex.height.toFloat() / tex.width.coerceAtLeast(1).toFloat())
+                drawCenteredSprite(batch, tex, p.x, p.y, drawW, drawH, p.angleDeg, p.flipped)
             }
             PartType.CANDLE -> {
                 drawCenteredSprite(batch, sprites.candle, p.x, p.y, p.effectiveWidth, p.effectiveHeight, 0f, false)
                 if (p.lit) {
                     val flameTex = if (((animClock * 12f).toInt() % 2) == 0) sprites.fxFlame1 else sprites.fxFlame2
-                    drawCenteredSprite(batch, flameTex, p.x, p.y + 24f, 16f, 22f, 0f, false)
+                    drawCenteredSprite(batch, flameTex, p.x, p.y + 25f, 14f, 24f, 0f, false)
                 }
+            }
+            PartType.BOTTLE_ROCKET -> {
+                drawCenteredSprite(batch, sprites.bottleRocket, p.x, p.y, 18f, 46f, p.angleDeg, false)
+            }
+            PartType.GOAL_BASKET -> {
+                drawCenteredSprite(batch, sprites.goalBasket, p.x, p.y, 62f, 58f, 0f, false)
             }
             PartType.WORKSHOP_LAMP -> {
                 val tex = if (p.lit) sprites.workshopLampOn else sprites.workshopLampOff
-                drawCenteredSprite(batch, tex, p.x, p.y, p.effectiveWidth, p.effectiveHeight, 0f, false)
+                val drawW = if (p.lit) 44f else 32f
+                val drawH = if (p.lit) 52f else 48f
+                drawCenteredSprite(batch, tex, p.x, p.y, drawW, drawH, 0f, false)
             }
             PartType.BOXING_GLOVE -> {
                 val dir = if (p.flipped) -1f else 1f
-                drawCenteredSprite(batch, sprites.boxingGlove, p.x + dir * p.extension * 0.5f, p.y, p.effectiveWidth + p.extension * 0.4f, p.effectiveHeight, 0f, p.flipped)
+                drawCenteredSprite(batch, sprites.boxingGlove, p.x + dir * p.extension * 0.5f, p.y, p.effectiveWidth + p.extension * 0.4f, p.effectiveHeight * 0.85f, 0f, p.flipped)
             }
             PartType.WALL_SWITCH -> {
                 drawCenteredSprite(batch, sprites.wallSwitch, p.x, p.y, p.effectiveWidth, p.effectiveHeight, 0f, p.switchOn)

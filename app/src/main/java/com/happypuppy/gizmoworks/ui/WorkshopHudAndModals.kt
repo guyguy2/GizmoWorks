@@ -14,9 +14,9 @@ import com.happypuppy.gizmoworks.sim.GamePhase
 import com.happypuppy.gizmoworks.sim.GravityPreset
 import com.happypuppy.gizmoworks.sim.PartType
 import com.happypuppy.gizmoworks.sim.PersistedProgress
+import com.happypuppy.gizmoworks.sim.PlacedPart
 import com.happypuppy.gizmoworks.sim.PlayerSettings
 import com.happypuppy.gizmoworks.sim.PuzzleCatalog
-import com.happypuppy.gizmoworks.sim.PuzzleDefinition
 import com.happypuppy.gizmoworks.sim.SocketType
 import com.happypuppy.gizmoworks.sim.WorkshopBlueprint
 import com.happypuppy.gizmoworks.sim.WorkshopConstants
@@ -39,8 +39,8 @@ enum class ActiveSheet {
 }
 
 /**
- * HappyPuppyApps Option A dark-first HUD, Auto-Collapsing Parts Dock,
- * Contextual Selection Bar, and all Modal Screens.
+ * HappyPuppyApps Option A dark-first 16-bit icon-driven HUD, Auto-Collapsing Parts Dock,
+ * Compact Contextual Selection Bar, and all Modal Screens (zero-GC render path).
  */
 class WorkshopHudAndModals(
     private val sprites: WorkshopSprites,
@@ -69,6 +69,11 @@ class WorkshopHudAndModals(
     private var worldH: Float = WorkshopConstants.VIRTUAL_H
     private var animTime: Float = 0f
 
+    // --- Pressed UI touch feedback (primitive fields, zero allocations) ---
+    private var hasPressedUi: Boolean = false
+    private var pressedUiX: Float = 0f
+    private var pressedUiY: Float = 0f
+
     // --- Reusable HitRects (zero per-frame allocations) ---
     // Top HUD
     private val hudUndo = HitRect()
@@ -81,7 +86,7 @@ class WorkshopHudAndModals(
     private val hudPlayStop = HitRect()
     private val hudPause = HitRect()
 
-    // Hint stage 1 banner buttons
+    // Hint stage 1/2 banner buttons
     private val hintBannerStage2 = HitRect()
     private val hintBannerClose = HitRect()
 
@@ -91,7 +96,8 @@ class WorkshopHudAndModals(
     private val dockTiles = Array(12) { HitRect() }
     private val dockTileTypes = Array<PartType?>(12) { null }
 
-    // Contextual Selection Bar (>= 48x48u buttons, >= 8u gaps)
+    // Contextual Selection Bar (packed dynamically for selected part, >= 48x48u buttons, >= 8u gaps)
+    private val selBarRect = HitRect()
     private val selRotLeft = HitRect()
     private val selRotRight = HitRect()
     private val selFlip = HitRect()
@@ -101,6 +107,9 @@ class WorkshopHudAndModals(
     private val selNudgeR = HitRect()
     private val selLink = HitRect()
     private val selDelete = HitRect()
+    private var selHasRot: Boolean = false
+    private var selHasFlip: Boolean = false
+    private var selHasLink: Boolean = false
 
     // Title screen buttons
     private val titleCampaign = HitRect()
@@ -114,7 +123,7 @@ class WorkshopHudAndModals(
     private val puzzleCards = Array(6) { HitRect() }
     private val chapterBack = HitRect()
 
-    // Pause / Solved
+    // Pause / Solved / Confirm / About
     private val modalBtn1 = HitRect()
     private val modalBtn2 = HitRect()
     private val modalBtn3 = HitRect()
@@ -131,14 +140,30 @@ class WorkshopHudAndModals(
     private val slotSaveBtns = Array(6) { HitRect() }
     private val slotLoadBtns = Array(6) { HitRect() }
 
+    // Reusable scratch geometry & tooltip state
+    private val tooltipRect = HitRect()
+    private val settingsPillRect = HitRect()
     private val tmpColor = Color()
+
+    fun setPressedUiPoint(ux: Float?, uy: Float?) {
+        if (ux != null && uy != null) {
+            hasPressedUi = true
+            pressedUiX = ux
+            pressedUiY = uy
+        } else {
+            hasPressedUi = false
+        }
+    }
+
+    private fun isPressed(rect: HitRect): Boolean =
+        hasPressedUi && rect.contains(pressedUiX, pressedUiY)
 
     fun updateLayout(w: Float, h: Float) {
         worldW = w
         worldH = h
         layoutTopHud()
         layoutPartsDock()
-        layoutSelectionBar()
+        layoutSelectionBar(engine.editor.selectedPart())
     }
 
     fun stepAnimation(dt: Float) {
@@ -147,6 +172,7 @@ class WorkshopHudAndModals(
 
     fun closeSheet() {
         activeSheet = ActiveSheet.NONE
+        hasPressedUi = false
     }
 
     fun isModalBlocking(): Boolean =
@@ -159,22 +185,25 @@ class WorkshopHudAndModals(
 
     private fun layoutTopHud() {
         val y = WorkshopConstants.TOP_HUD_Y + 2f
-        val h = 48f
-        val rightEdge = worldW - 8f
+        val sz = WorkshopUiControls.TOP_HUD_BTN_SIZE
+        val playW = WorkshopUiControls.TOP_HUD_PLAY_W
+        val gap = WorkshopUiControls.TOP_HUD_GAP
+        val rightEdge = worldW - WorkshopUiControls.TOP_HUD_RIGHT_MARGIN
 
-        hudPause.set(rightEdge - 48f, y, 48f, h)
-        hudPlayStop.set(hudPause.x - 94f, y, 86f, h)
-        hudSpeed.set(hudPlayStop.x - 56f, y, 48f, h)
-        hudHintOrEnv.set(hudSpeed.x - 70f, y, 62f, h)
-        hudSlots.set(hudHintOrEnv.x - 70f, y, 62f, h)
+        hudPause.set(rightEdge - sz, y, sz, sz)
+        hudPlayStop.set(hudPause.x - gap - playW, y, playW, sz)
+        hudSpeed.set(hudPlayStop.x - gap - sz, y, sz, sz)
+        hudHintOrEnv.set(hudSpeed.x - gap - sz, y, sz, sz)
+        hudSlots.set(hudHintOrEnv.x - gap - sz, y, sz, sz)
         val leftOfAction = if (engine.isSandboxMode()) hudSlots.x else hudHintOrEnv.x
-        hudGrid.set(leftOfAction - 60f, y, 52f, h)
-        hudRedo.set(hudGrid.x - 56f, y, 48f, h)
-        hudUndo.set(hudRedo.x - 56f, y, 48f, h)
-        hudFit.set(hudUndo.x - 56f, y, 48f, h)
+        hudGrid.set(leftOfAction - gap - sz, y, sz, sz)
+        hudRedo.set(hudGrid.x - gap - sz, y, sz, sz)
+        hudUndo.set(hudRedo.x - gap - sz, y, sz, sz)
+        hudFit.set(hudUndo.x - gap - sz, y, sz, sz)
 
-        hintBannerStage2.set(520f, 434f, 136f, 48f)
-        hintBannerClose.set(664f, 434f, 64f, 48f)
+        // Compact icon buttons inside the 712u Hint Banner (x=24..736)
+        hintBannerClose.set(680f, 433f, 48f, 48f)
+        hintBannerStage2.set(620f, 433f, 52f, 48f)
     }
 
     private fun layoutPartsDock() {
@@ -192,20 +221,45 @@ class WorkshopHudAndModals(
         dockNextPage.set(x0 + 72f, 16f, 64f, 48f)
     }
 
-    private fun layoutSelectionBar() {
+    private fun layoutSelectionBar(sel: PlacedPart?) {
         val y = 20f
         val sz = 48f
         val gap = 8f
+        val pad = 6f
         var x = 20f
-        selRotLeft.set(x, y, sz, sz); x += sz + gap
-        selRotRight.set(x, y, sz, sz); x += sz + gap
-        selFlip.set(x, y, sz, sz); x += sz + gap
+
+        val valid = sel != null && !sel.locked
+        val showRot = valid && sel.type.rotatable
+        val showFlip = valid && sel.type.flippable
+        val showLink = valid && sel.type.sockets.isNotEmpty()
+        selHasRot = showRot
+        selHasFlip = showFlip
+        selHasLink = showLink
+
+        if (showRot) {
+            selRotLeft.set(x, y, sz, sz); x += sz + gap
+            selRotRight.set(x, y, sz, sz); x += sz + gap
+        } else {
+            selRotLeft.set(0f, 0f, 0f, 0f)
+            selRotRight.set(0f, 0f, 0f, 0f)
+        }
+        if (showFlip) {
+            selFlip.set(x, y, sz, sz); x += sz + gap
+        } else {
+            selFlip.set(0f, 0f, 0f, 0f)
+        }
         selNudgeL.set(x, y, sz, sz); x += sz + gap
         selNudgeU.set(x, y, sz, sz); x += sz + gap
         selNudgeD.set(x, y, sz, sz); x += sz + gap
         selNudgeR.set(x, y, sz, sz); x += sz + gap
-        selLink.set(x, y, 56f, sz); x += 56f + gap
-        selDelete.set(x, y, sz, sz)
+        if (showLink) {
+            selLink.set(x, y, sz, sz); x += sz + gap
+        } else {
+            selLink.set(0f, 0f, 0f, 0f)
+        }
+        selDelete.set(x, y, sz, sz); x += sz
+
+        selBarRect.set(20f - pad, y - pad, (x - 20f) + pad * 2f, sz + pad * 2f)
     }
 
     fun handleTopHudOrSelectionTap(ux: Float, uy: Float, onFitCamera: () -> Unit): Boolean {
@@ -213,6 +267,7 @@ class WorkshopHudAndModals(
         if (uy >= WorkshopConstants.TOP_HUD_Y) {
             if (hudPause.contains(ux, uy)) {
                 onUiClick()
+                hasPressedUi = false
                 engine.pauseGame()
                 return true
             }
@@ -233,11 +288,13 @@ class WorkshopHudAndModals(
             if (engine.isSandboxMode()) {
                 if (hudHintOrEnv.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.SANDBOX_ENV
                     return true
                 }
                 if (hudSlots.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.SANDBOX_SLOTS
                     return true
                 }
@@ -273,6 +330,7 @@ class WorkshopHudAndModals(
             }
             if (hintBannerClose.contains(ux, uy)) {
                 onUiClick()
+                hasPressedUi = false
                 if (engine.hintStage == 2) engine.advanceHint() else {
                     engine.advanceHint()
                     engine.advanceHint()
@@ -297,18 +355,19 @@ class WorkshopHudAndModals(
             }
         }
 
-        // Contextual selection bar buttons
+        // Contextual selection bar buttons (always recompute packed hit rects first)
         val sel = if (!engine.isSimulatingOrSolved()) engine.editor.selectedPart() else null
+        layoutSelectionBar(sel)
         if (sel != null && !sel.locked) {
-            if (sel.type.rotatable && selRotLeft.contains(ux, uy)) {
+            if (selHasRot && selRotLeft.contains(ux, uy)) {
                 if (engine.editor.rotateSelected(sel.type.angleStep.coerceAtLeast(15f))) onPlaySfx("part_rotate")
                 return true
             }
-            if (sel.type.rotatable && selRotRight.contains(ux, uy)) {
+            if (selHasRot && selRotRight.contains(ux, uy)) {
                 if (engine.editor.rotateSelected(-sel.type.angleStep.coerceAtLeast(15f))) onPlaySfx("part_rotate")
                 return true
             }
-            if (sel.type.flippable && selFlip.contains(ux, uy)) {
+            if (selHasFlip && selFlip.contains(ux, uy)) {
                 if (engine.editor.flipSelected()) onPlaySfx("part_rotate")
                 return true
             }
@@ -328,7 +387,7 @@ class WorkshopHudAndModals(
                 if (engine.editor.nudgeSelected(WorkshopConstants.NUDGE_STEP, 0f)) onPlaySfx("part_snap")
                 return true
             }
-            if (sel.type.sockets.isNotEmpty() && selLink.contains(ux, uy)) {
+            if (selHasLink && selLink.contains(ux, uy)) {
                 val sock = sel.type.sockets.first().type
                 val connType = when (sock) {
                     SocketType.ROPE_SOCKET -> ConnectorType.ROPE
@@ -339,7 +398,10 @@ class WorkshopHudAndModals(
                 return true
             }
             if (selDelete.contains(ux, uy)) {
-                if (engine.editor.deleteSelected()) onPlaySfx("part_delete")
+                if (engine.editor.deleteSelected()) {
+                    hasPressedUi = false
+                    onPlaySfx("part_delete")
+                }
                 return true
             }
         }
@@ -368,6 +430,7 @@ class WorkshopHudAndModals(
 
     fun handleTap(ux: Float, uy: Float) {
         if (engine.phase == GamePhase.INTRO) {
+            hasPressedUi = false
             onSkipSplash()
             return
         }
@@ -391,22 +454,27 @@ class WorkshopHudAndModals(
         when {
             titleCampaign.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.openChapterSelect()
             }
             titleSandbox.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.startSandbox()
             }
             titleHowTo.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 activeSheet = ActiveSheet.HOW_TO_TINKER
             }
             titleSettings.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 activeSheet = ActiveSheet.SETTINGS
             }
             titleAbout.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 activeSheet = ActiveSheet.ABOUT
             }
         }
@@ -416,6 +484,7 @@ class WorkshopHudAndModals(
         layoutChapterSelect()
         if (chapterBack.contains(ux, uy)) {
             onUiClick()
+            hasPressedUi = false
             engine.returnToTitle()
             return
         }
@@ -430,6 +499,7 @@ class WorkshopHudAndModals(
         for (i in puzzles.indices) {
             if (i < puzzleCards.size && puzzleCards[i].contains(ux, uy)) {
                 onUiClick()
+                hasPressedUi = false
                 engine.loadCampaignPuzzle(puzzles[i])
                 return
             }
@@ -441,10 +511,12 @@ class WorkshopHudAndModals(
         when {
             modalBtn1.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.resumeGame()
             }
             modalBtn2.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 if (engine.isSimulatingOrSolved()) {
                     engine.resumeGame()
                     engine.stopSimulation()
@@ -456,18 +528,17 @@ class WorkshopHudAndModals(
             }
             modalBtn3.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 activeSheet = ActiveSheet.SETTINGS
             }
-            modalBtn4.contains(ux, uy) -> {
+            !engine.isSandboxMode() && modalBtn4.contains(ux, uy) -> {
                 onUiClick()
-                if (engine.isSandboxMode()) {
-                    engine.returnToTitle()
-                } else {
-                    engine.openChapterSelect()
-                }
+                hasPressedUi = false
+                engine.openChapterSelect()
             }
             modalBtn5.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.returnToTitle()
             }
         }
@@ -478,6 +549,7 @@ class WorkshopHudAndModals(
         when {
             modalBtn1.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 val next = engine.currentPuzzle?.let { PuzzleCatalog.nextPuzzle(it.id) }
                 if (next != null) {
                     engine.loadCampaignPuzzle(next)
@@ -487,10 +559,12 @@ class WorkshopHudAndModals(
             }
             modalBtn2.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.currentPuzzle?.let { engine.loadCampaignPuzzle(it) }
             }
             modalBtn3.contains(ux, uy) -> {
                 onUiClick()
+                hasPressedUi = false
                 engine.stopSimulation()
             }
         }
@@ -502,6 +576,7 @@ class WorkshopHudAndModals(
                 layoutHowToSheet()
                 if (sheetClose.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.NONE
                 }
             }
@@ -511,6 +586,7 @@ class WorkshopHudAndModals(
                 when {
                     sheetClose.contains(ux, uy) -> {
                         onUiClick()
+                        hasPressedUi = false
                         activeSheet = ActiveSheet.NONE
                     }
                     setRows[0].contains(ux, uy) -> {
@@ -542,21 +618,25 @@ class WorkshopHudAndModals(
                     }
                     setRows[6].contains(ux, uy) -> {
                         onUiClick()
+                        hasPressedUi = false
                         activeSheet = ActiveSheet.ABOUT
                     }
                     setRows[7].contains(ux, uy) -> {
                         onUiClick()
+                        hasPressedUi = false
                         activeSheet = ActiveSheet.RESET_CONFIRM
                     }
                 }
             }
             ActiveSheet.RESET_CONFIRM -> {
                 layoutResetConfirm()
-                if (modalBtn1.contains(ux, uy)) { // Safe Cancel default
+                if (modalBtn1.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.SETTINGS
                 } else if (modalBtn2.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     onResetCampaign()
                     activeSheet = ActiveSheet.SETTINGS
                 }
@@ -566,6 +646,7 @@ class WorkshopHudAndModals(
                 when {
                     sheetClose.contains(ux, uy) -> {
                         onUiClick()
+                        hasPressedUi = false
                         activeSheet = ActiveSheet.NONE
                     }
                     modalBtn1.contains(ux, uy) -> {
@@ -582,6 +663,7 @@ class WorkshopHudAndModals(
                 layoutSandboxEnvSheet()
                 if (sheetClose.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.NONE
                     return
                 }
@@ -610,6 +692,7 @@ class WorkshopHudAndModals(
                 for (i in templates.indices) {
                     if (envTemplateBtns[i].contains(ux, uy)) {
                         onUiClick()
+                        hasPressedUi = false
                         engine.startSandbox(templates[i].second)
                         activeSheet = ActiveSheet.NONE
                         return
@@ -620,6 +703,7 @@ class WorkshopHudAndModals(
                 layoutSandboxSlotsSheet()
                 if (sheetClose.contains(ux, uy)) {
                     onUiClick()
+                    hasPressedUi = false
                     activeSheet = ActiveSheet.NONE
                     return
                 }
@@ -633,6 +717,7 @@ class WorkshopHudAndModals(
                         val slot = engine.progress.sandboxSlots.getOrNull(i)
                         if (slot?.hasData == true && slot.blueprint != null) {
                             onUiClick()
+                            hasPressedUi = false
                             engine.startSandbox(slot.blueprint)
                             activeSheet = ActiveSheet.NONE
                         }
@@ -652,7 +737,7 @@ class WorkshopHudAndModals(
     ) {
         layoutTopHud()
         layoutPartsDock()
-        layoutSelectionBar()
+        layoutSelectionBar(engine.editor.selectedPart())
 
         if (engine.phase == GamePhase.INTRO) {
             renderIntroSplash(batch, shapes, splash)
@@ -723,9 +808,90 @@ class WorkshopHudAndModals(
         }
     }
 
+    /**
+     * Resolves an accessible tooltip label and anchor for any held icon-only workshop button.
+     */
+    private fun resolveWorkshopTooltip(isSim: Boolean, sel: PlacedPart?): String? {
+        if (!hasPressedUi || isModalBlocking()) return null
+        val anchor: HitRect
+        val label: String
+        var above = false
+        when {
+            !isSim && isPressed(hudUndo) -> { anchor = hudUndo; label = WorkshopUiControls.UNDO.contentDescription }
+            !isSim && isPressed(hudRedo) -> { anchor = hudRedo; label = WorkshopUiControls.REDO.contentDescription }
+            !isSim && isPressed(hudGrid) -> { anchor = hudGrid; label = WorkshopUiControls.GRID.contentDescription }
+            isZoomed && isPressed(hudFit) -> { anchor = hudFit; label = WorkshopUiControls.FIT.contentDescription }
+            engine.isSandboxMode() && isPressed(hudSlots) -> { anchor = hudSlots; label = WorkshopUiControls.SLOTS.contentDescription }
+            engine.isSandboxMode() && isPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.ENV.contentDescription }
+            !engine.isSandboxMode() && !isSim && isPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.HINT.contentDescription }
+            isPressed(hudSpeed) -> { anchor = hudSpeed; label = WorkshopUiControls.SPEED.contentDescription }
+            isPressed(hudPlayStop) -> {
+                anchor = hudPlayStop
+                label = if (isSim) WorkshopUiControls.STOP_SIM.contentDescription else WorkshopUiControls.PLAY_STOP.contentDescription
+            }
+            isPressed(hudPause) -> { anchor = hudPause; label = WorkshopUiControls.PAUSE.contentDescription }
+            !isSim && engine.hintStage >= 1 && engine.currentPuzzle != null && isPressed(hintBannerStage2) -> {
+                anchor = hintBannerStage2; label = WorkshopUiControls.BLUEPRINT.contentDescription
+            }
+            !isSim && engine.hintStage >= 1 && engine.currentPuzzle != null && isPressed(hintBannerClose) -> {
+                anchor = hintBannerClose; label = WorkshopUiControls.DISMISS_HINT.contentDescription
+            }
+            !isSim && engine.isSandboxMode() && !dockCollapsed && isPressed(dockPrevPage) -> {
+                anchor = dockPrevPage; label = WorkshopUiControls.DOCK_PREV.contentDescription; above = true
+            }
+            !isSim && engine.isSandboxMode() && !dockCollapsed && isPressed(dockNextPage) -> {
+                anchor = dockNextPage; label = WorkshopUiControls.DOCK_NEXT.contentDescription; above = true
+            }
+            sel != null && !sel.locked && selHasRot && isPressed(selRotLeft) -> {
+                anchor = selRotLeft; label = WorkshopUiControls.ROT_CCW.contentDescription; above = true
+            }
+            sel != null && !sel.locked && selHasRot && isPressed(selRotRight) -> {
+                anchor = selRotRight; label = WorkshopUiControls.ROT_CW.contentDescription; above = true
+            }
+            sel != null && !sel.locked && selHasFlip && isPressed(selFlip) -> {
+                anchor = selFlip; label = WorkshopUiControls.FLIP.contentDescription; above = true
+            }
+            sel != null && !sel.locked && isPressed(selNudgeL) -> {
+                anchor = selNudgeL; label = WorkshopUiControls.NUDGE_LEFT.contentDescription; above = true
+            }
+            sel != null && !sel.locked && isPressed(selNudgeU) -> {
+                anchor = selNudgeU; label = WorkshopUiControls.NUDGE_UP.contentDescription; above = true
+            }
+            sel != null && !sel.locked && isPressed(selNudgeD) -> {
+                anchor = selNudgeD; label = WorkshopUiControls.NUDGE_DOWN.contentDescription; above = true
+            }
+            sel != null && !sel.locked && isPressed(selNudgeR) -> {
+                anchor = selNudgeR; label = WorkshopUiControls.NUDGE_RIGHT.contentDescription; above = true
+            }
+            sel != null && !sel.locked && selHasLink && isPressed(selLink) -> {
+                anchor = selLink; label = WorkshopUiControls.LINK.contentDescription; above = true
+            }
+            sel != null && !sel.locked && isPressed(selDelete) -> {
+                anchor = selDelete; label = WorkshopUiControls.DELETE.contentDescription; above = true
+            }
+            else -> return null
+        }
+
+        sprites.font.data.setScale(0.28f)
+        layout.setText(sprites.font, label)
+        val pillW = (layout.width + 20f).coerceAtLeast(72f)
+        val pillH = 26f
+        val cx = anchor.x + anchor.w * 0.5f
+        val px = (cx - pillW * 0.5f).coerceIn(12f, worldW - pillW - 12f)
+        val py = if (above) anchor.y + anchor.h + 12f else anchor.y - pillH - 8f
+        tooltipRect.set(px, py, pillW, pillH)
+        return label
+    }
+
     private fun renderWorkshopHud(batch: SpriteBatch, shapes: ShapeRenderer) {
         val isSim = engine.isSimulatingOrSolved()
         val puzzle = engine.currentPuzzle
+        val sel = if (!isSim) engine.editor.selectedPart() else null
+        layoutSelectionBar(sel)
+
+        val tooltipLabel = resolveWorkshopTooltip(isSim, sel)
+        val canUndo = engine.editor.canUndo()
+        val canRedo = engine.editor.canRedo()
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
@@ -735,48 +901,62 @@ class WorkshopHudAndModals(
         shapes.color = GameUiPalette.BORDER_SUBTLE
         shapes.rect(0f, WorkshopConstants.TOP_HUD_Y, worldW, 2f)
 
-        // HUD buttons
+        // Top HUD 16-bit icon buttons
         if (!isSim) {
             GameUiPrimitives.drawButtonFilled(
-                shapes, hudUndo,
-                if (engine.editor.canUndo()) GameUiPalette.SURFACE_ELEVATED else GameUiPalette.BG_CANVAS,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                shapes, hudUndo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = canUndo && isPressed(hudUndo), disabled = !canUndo,
             )
             GameUiPrimitives.drawButtonFilled(
-                shapes, hudRedo,
-                if (engine.editor.canRedo()) GameUiPalette.SURFACE_ELEVATED else GameUiPalette.BG_CANVAS,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                shapes, hudRedo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = canRedo && isPressed(hudRedo), disabled = !canRedo,
             )
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudGrid,
                 if (engine.editor.snapGridEnabled) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                if (engine.editor.snapGridEnabled) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(hudGrid),
             )
         }
         if (isZoomed) {
-            GameUiPrimitives.drawButtonFilled(shapes, hudFit, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_PRIMARY, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, hudFit, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_PRIMARY,
+                pressed = isPressed(hudFit),
+            )
         }
         if (engine.isSandboxMode()) {
-            GameUiPrimitives.drawButtonFilled(shapes, hudSlots, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            GameUiPrimitives.drawButtonFilled(shapes, hudHintOrEnv, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_WARN, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, hudSlots, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(hudSlots),
+            )
+            GameUiPrimitives.drawButtonFilled(
+                shapes, hudHintOrEnv, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_WARN,
+                pressed = isPressed(hudHintOrEnv),
+            )
         } else if (!isSim) {
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudHintOrEnv,
                 if (engine.hintStage > 0) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                if (engine.hintStage > 0) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(hudHintOrEnv),
             )
         }
         GameUiPrimitives.drawButtonFilled(
             shapes, hudSpeed,
             if (engine.fastForward) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED,
-            GameUiPalette.BORDER_SUBTLE, 8f,
+            if (engine.fastForward) null else GameUiPalette.BORDER_SUBTLE,
+            pressed = isPressed(hudSpeed),
         )
         GameUiPrimitives.drawButtonFilled(
             shapes, hudPlayStop,
             if (isSim) GameUiPalette.ACCENT_DANGER else GameUiPalette.ACCENT_SUCCESS,
-            null, 10f,
+            null,
+            pressed = isPressed(hudPlayStop),
         )
-        GameUiPrimitives.drawButtonFilled(shapes, hudPause, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+        GameUiPrimitives.drawButtonFilled(
+            shapes, hudPause, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+            pressed = isPressed(hudPause),
+        )
 
         // Stage 1/2 Hint banner
         if (!isSim && engine.hintStage >= 1 && puzzle != null) {
@@ -784,9 +964,14 @@ class WorkshopHudAndModals(
             GameUiPrimitives.drawButtonFilled(
                 shapes, hintBannerStage2,
                 if (engine.hintStage == 1) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                if (engine.hintStage == 1) null else GameUiPalette.ACCENT_PRIMARY,
+                pressed = engine.hintStage == 1 && isPressed(hintBannerStage2),
+                disabled = engine.hintStage >= 2,
             )
-            GameUiPrimitives.drawButtonFilled(shapes, hintBannerClose, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, hintBannerClose, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(hintBannerClose),
+            )
         }
 
         // Right Parts Dock
@@ -819,96 +1004,179 @@ class WorkshopHudAndModals(
                     val tileBg = when {
                         activeWire -> GameUiPalette.ACCENT_PRIMARY
                         rem > 0 -> GameUiPalette.SURFACE_ELEVATED
-                        else -> GameUiPalette.BG_CANVAS
+                        else -> GameUiPalette.SURFACE_DISABLED
                     }
-                    GameUiPrimitives.drawButtonFilled(shapes, dockTiles[i], tileBg, GameUiPalette.BORDER_SUBTLE, 8f)
+                    GameUiPrimitives.drawButtonFilled(
+                        shapes, dockTiles[i], tileBg,
+                        if (activeWire) null else GameUiPalette.BORDER_SUBTLE,
+                        pressed = rem > 0 && isPressed(dockTiles[i]),
+                        disabled = rem <= 0 && !activeWire,
+                    )
                 }
                 if (engine.isSandboxMode()) {
-                    GameUiPrimitives.drawButtonFilled(shapes, dockPrevPage, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-                    GameUiPrimitives.drawButtonFilled(shapes, dockNextPage, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+                    GameUiPrimitives.drawButtonFilled(
+                        shapes, dockPrevPage, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                        pressed = isPressed(dockPrevPage),
+                    )
+                    GameUiPrimitives.drawButtonFilled(
+                        shapes, dockNextPage, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                        pressed = isPressed(dockNextPage),
+                    )
                 }
             }
         }
 
-        // Contextual Selection Bar
-        val sel = if (!isSim) engine.editor.selectedPart() else null
+        // Compact & Packed Contextual Selection Bar
         if (sel != null && !sel.locked) {
-            GameUiPrimitives.drawRoundedRectFilled(shapes, 14f, 14f, 526f, 60f, 12f, GameUiPalette.SURFACE_HUD)
-            if (sel.type.rotatable) {
-                GameUiPrimitives.drawButtonFilled(shapes, selRotLeft, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-                GameUiPrimitives.drawButtonFilled(shapes, selRotRight, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            }
-            if (sel.type.flippable) {
-                GameUiPrimitives.drawButtonFilled(shapes, selFlip, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            }
-            GameUiPrimitives.drawButtonFilled(shapes, selNudgeL, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            GameUiPrimitives.drawButtonFilled(shapes, selNudgeU, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            GameUiPrimitives.drawButtonFilled(shapes, selNudgeD, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            GameUiPrimitives.drawButtonFilled(shapes, selNudgeR, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
-            if (sel.type.sockets.isNotEmpty()) {
+            GameUiPrimitives.drawRoundedRectFilled(
+                shapes, selBarRect.x, selBarRect.y, selBarRect.w, selBarRect.h, 10f, GameUiPalette.SURFACE_HUD,
+            )
+            if (selHasRot) {
                 GameUiPrimitives.drawButtonFilled(
-                    shapes, selLink,
-                    if (engine.editor.isWiringActive()) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
-                    GameUiPalette.ACCENT_PRIMARY, 8f,
+                    shapes, selRotLeft, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                    pressed = isPressed(selRotLeft),
+                )
+                GameUiPrimitives.drawButtonFilled(
+                    shapes, selRotRight, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                    pressed = isPressed(selRotRight),
                 )
             }
-            GameUiPrimitives.drawButtonFilled(shapes, selDelete, GameUiPalette.ACCENT_DANGER, null, 8f)
+            if (selHasFlip) {
+                GameUiPrimitives.drawButtonFilled(
+                    shapes, selFlip, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                    pressed = isPressed(selFlip),
+                )
+            }
+            GameUiPrimitives.drawButtonFilled(
+                shapes, selNudgeL, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(selNudgeL),
+            )
+            GameUiPrimitives.drawButtonFilled(
+                shapes, selNudgeU, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(selNudgeU),
+            )
+            GameUiPrimitives.drawButtonFilled(
+                shapes, selNudgeD, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(selNudgeD),
+            )
+            GameUiPrimitives.drawButtonFilled(
+                shapes, selNudgeR, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(selNudgeR),
+            )
+            if (selHasLink) {
+                val wiring = engine.editor.isWiringActive()
+                GameUiPrimitives.drawButtonFilled(
+                    shapes, selLink,
+                    if (wiring) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
+                    if (wiring) null else GameUiPalette.ACCENT_PRIMARY,
+                    pressed = isPressed(selLink),
+                )
+            }
+            GameUiPrimitives.drawButtonFilled(
+                shapes, selDelete, GameUiPalette.ACCENT_DANGER, null,
+                pressed = isPressed(selDelete),
+            )
+        }
+
+        // Crisp floating accessibility tooltip pill when an icon button is held
+        if (tooltipLabel != null) {
+            GameUiPrimitives.drawRoundedRectFilled(
+                shapes, tooltipRect.x - 1.5f, tooltipRect.y - 1.5f, tooltipRect.w + 3f, tooltipRect.h + 3f,
+                7f, GameUiPalette.ACCENT_PRIMARY,
+            )
+            GameUiPrimitives.drawRoundedRectFilled(
+                shapes, tooltipRect.x, tooltipRect.y, tooltipRect.w, tooltipRect.h,
+                6f, GameUiPalette.TOOLTIP_BG,
+            )
         }
         shapes.end()
 
-        // Text & sprite icons pass
+        // Icons & text pass
         batch.begin()
         val cy = WorkshopConstants.TOP_HUD_Y + 26f
         val leftLabel = if (puzzle != null) "${puzzle.id} ${puzzle.goalSummary}" else "SANDBOX (${engine.editor.gravity.label})"
-        GameUiPrimitives.drawLeftText(batch, sprites.font, layout, leftLabel, 14f, cy, 0.36f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawLeftText(batch, sprites.font, layout, leftLabel, 14f, cy, 0.35f, GameUiPalette.TEXT_PRIMARY)
 
+        // Top HUD Icons (zero text on buttons)
         if (!isSim) {
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, "UNDO", hudUndo.x + hudUndo.w * 0.5f, cy, 0.30f,
-                if (engine.editor.canUndo()) GameUiPalette.TEXT_PRIMARY else GameUiPalette.TEXT_SECONDARY,
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icUndo, hudUndo, 26f,
+                tint = if (canUndo) GameUiPalette.TEXT_PRIMARY else GameUiPalette.ICON_DISABLED,
+                pressed = canUndo && isPressed(hudUndo),
             )
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, "REDO", hudRedo.x + hudRedo.w * 0.5f, cy, 0.30f,
-                if (engine.editor.canRedo()) GameUiPalette.TEXT_PRIMARY else GameUiPalette.TEXT_SECONDARY,
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icRedo, hudRedo, 26f,
+                tint = if (canRedo) GameUiPalette.TEXT_PRIMARY else GameUiPalette.ICON_DISABLED,
+                pressed = canRedo && isPressed(hudRedo),
             )
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, "GRID", hudGrid.x + hudGrid.w * 0.5f, cy, 0.30f,
-                if (engine.editor.snapGridEnabled) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icGrid, hudGrid, 26f,
+                tint = if (engine.editor.snapGridEnabled) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
+                pressed = isPressed(hudGrid),
             )
         }
         if (isZoomed) {
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "FIT", hudFit.x + hudFit.w * 0.5f, cy, 0.30f, GameUiPalette.ACCENT_PRIMARY)
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icFit, hudFit, 26f,
+                tint = GameUiPalette.ACCENT_PRIMARY,
+                pressed = isPressed(hudFit),
+            )
         }
         if (engine.isSandboxMode()) {
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "SLOTS", hudSlots.x + hudSlots.w * 0.5f, cy, 0.30f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "ENV", hudHintOrEnv.x + hudHintOrEnv.w * 0.5f, cy, 0.30f, GameUiPalette.ACCENT_WARN)
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icSlots, hudSlots, 26f,
+                tint = GameUiPalette.TEXT_PRIMARY,
+                pressed = isPressed(hudSlots),
+            )
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icEnv, hudHintOrEnv, 26f,
+                tint = GameUiPalette.ACCENT_WARN,
+                pressed = isPressed(hudHintOrEnv),
+            )
         } else if (!isSim) {
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, "HINT", hudHintOrEnv.x + hudHintOrEnv.w * 0.5f, cy, 0.30f,
-                if (engine.hintStage > 0) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icHint, hudHintOrEnv, 26f,
+                tint = if (engine.hintStage > 0) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
+                pressed = isPressed(hudHintOrEnv),
             )
         }
-        GameUiPrimitives.drawCenteredText(
-            batch, sprites.font, layout, if (engine.fastForward) "2X" else "1X", hudSpeed.x + hudSpeed.w * 0.5f, cy, 0.32f,
-            if (engine.fastForward) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
+        GameUiPrimitives.drawIconCentered(
+            batch, sprites.icSpeed, hudSpeed, 26f,
+            tint = if (engine.fastForward) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY,
+            pressed = isPressed(hudSpeed),
         )
-        GameUiPrimitives.drawCenteredText(
-            batch, sprites.font, layout, if (isSim) "STOP" else "PLAY",
-            hudPlayStop.x + hudPlayStop.w * 0.5f, cy, 0.42f, GameUiPalette.TEXT_ON_ACCENT,
+        GameUiPrimitives.drawIconCentered(
+            batch,
+            if (isSim) sprites.icStop else sprites.icPlay,
+            hudPlayStop,
+            if (isSim) 26f else 28f,
+            tint = GameUiPalette.TEXT_ON_ACCENT,
+            pressed = isPressed(hudPlayStop),
         )
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "II", hudPause.x + hudPause.w * 0.5f, cy, 0.38f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawIconCentered(
+            batch, sprites.icPause, hudPause, 24f,
+            tint = GameUiPalette.TEXT_PRIMARY,
+            pressed = isPressed(hudPause),
+        )
 
-        // Hint banner text
+        // Hint banner text + icon buttons
         if (!isSim && engine.hintStage >= 1 && puzzle != null) {
-            val clue = if (engine.hintStage == 1) puzzle.hintStage1 else "Blueprint Ghost shown (max 1 Star). Place parts on cyan outlines."
-            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, clue.take(62), 34f, 458f, 0.28f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout,
-                if (engine.hintStage == 1) "BLUEPRINT" else "GHOST ON",
-                hintBannerStage2.x + hintBannerStage2.w * 0.5f, 458f, 0.28f,
-                if (engine.hintStage == 1) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY,
+            val clue = if (engine.hintStage == 1) puzzle.hintStage1 else "Blueprint Ghost active (max 1 Star). Place parts on cyan outlines."
+            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, clue.take(72), 34f, 457f, 0.28f, GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawIconCentered(
+                batch,
+                if (engine.hintStage == 1) sprites.icBlueprint else sprites.icCheck,
+                hintBannerStage2,
+                26f,
+                tint = if (engine.hintStage == 1) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.ACCENT_PRIMARY,
+                pressed = engine.hintStage == 1 && isPressed(hintBannerStage2),
+                alpha = if (engine.hintStage == 1) 1f else 0.78f,
             )
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HIDE", hintBannerClose.x + hintBannerClose.w * 0.5f, 458f, 0.28f, GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icClose, hintBannerClose, 24f,
+                tint = GameUiPalette.TEXT_PRIMARY,
+                pressed = isPressed(hintBannerClose),
+            )
         }
 
         // Wiring prompt banner
@@ -930,42 +1198,95 @@ class WorkshopHudAndModals(
                 val (pType, rem) = entries[i]
                 val rect = dockTiles[i]
                 val tex = sprites.iconFor(pType)
-                val maxIcon = 30f
+                val maxIcon = 34f
                 val aspect = tex.width.toFloat() / tex.height.coerceAtLeast(1).toFloat()
                 val dw = if (aspect >= 1f) maxIcon else maxIcon * aspect
                 val dh = if (aspect >= 1f) maxIcon / aspect else maxIcon
+                val pressShift = if (rem > 0 && isPressed(rect)) 1.5f else 0f
                 batch.setColor(1f, 1f, 1f, if (rem > 0) 1f else 0.35f)
-                batch.draw(tex, rect.x + (rect.w - dw) * 0.5f, rect.y + 20f + (30f - dh) * 0.5f, dw, dh)
+                batch.draw(tex, rect.x + (rect.w - dw) * 0.5f, rect.y + 18f + (34f - dh) * 0.5f - pressShift, dw, dh)
                 batch.setColor(1f, 1f, 1f, 1f)
-                val badge = if (engine.isSandboxMode()) pType.shortCode else "${pType.shortCode} x$rem"
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, badge, rect.x + rect.w * 0.5f, rect.y + 10f, 0.23f, GameUiPalette.TEXT_PRIMARY)
+                val badge = if (engine.isSandboxMode()) pType.shortCode else "x$rem"
+                val badgeColor = if (rem > 0) GameUiPalette.TEXT_PRIMARY else GameUiPalette.TEXT_SECONDARY
+                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, badge, rect.x + rect.w * 0.5f, rect.y + 9f, 0.24f, badgeColor)
             }
             if (engine.isSandboxMode()) {
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "<", dockPrevPage.x + 32f, dockPrevPage.y + 24f, 0.40f, GameUiPalette.TEXT_PRIMARY)
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, ">", dockNextPage.x + 32f, dockNextPage.y + 24f, 0.40f, GameUiPalette.TEXT_PRIMARY)
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icArrowLeft, dockPrevPage, 24f,
+                    tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(dockPrevPage),
+                )
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icArrowRight, dockNextPage, 24f,
+                    tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(dockNextPage),
+                )
             }
         } else if (!isSim && dockCollapsed) {
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "BIN", worldW - 18f, 248f, 0.28f, GameUiPalette.ACCENT_PRIMARY)
+            GameUiPrimitives.drawIconAt(
+                batch,
+                sprites.icToolbox,
+                worldW - WorkshopConstants.DOCK_COLLAPSED_W * 0.5f,
+                WorkshopConstants.PLAYFIELD_BOTTOM + WorkshopConstants.PLAYFIELD_H * 0.5f,
+                24f,
+                tint = GameUiPalette.ACCENT_PRIMARY,
+            )
         }
 
-        // Selection Bar labels
+        // Selection Bar 16-bit Icons
         if (sel != null && !sel.locked) {
-            val scy = 44f
-            if (sel.type.rotatable) {
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "-15", selRotLeft.x + 24f, scy, 0.30f, GameUiPalette.TEXT_PRIMARY)
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "+15", selRotRight.x + 24f, scy, 0.30f, GameUiPalette.TEXT_PRIMARY)
+            if (selHasRot) {
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icRotCcw, selRotLeft, 26f,
+                    tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selRotLeft),
+                )
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icRotCw, selRotRight, 26f,
+                    tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selRotRight),
+                )
             }
-            if (sel.type.flippable) {
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "FLIP", selFlip.x + 24f, scy, 0.28f, GameUiPalette.TEXT_PRIMARY)
+            if (selHasFlip) {
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icFlip, selFlip, 26f,
+                    tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selFlip),
+                )
             }
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "<", selNudgeL.x + 24f, scy, 0.34f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "^", selNudgeU.x + 24f, scy, 0.34f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v", selNudgeD.x + 24f, scy, 0.34f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, ">", selNudgeR.x + 24f, scy, 0.34f, GameUiPalette.TEXT_PRIMARY)
-            if (sel.type.sockets.isNotEmpty()) {
-                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "LINK", selLink.x + 28f, scy, 0.30f, GameUiPalette.ACCENT_PRIMARY)
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icArrowLeft, selNudgeL, 24f,
+                tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selNudgeL),
+            )
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icArrowUp, selNudgeU, 24f,
+                tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selNudgeU),
+            )
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icArrowDown, selNudgeD, 24f,
+                tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selNudgeD),
+            )
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icArrowRight, selNudgeR, 24f,
+                tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(selNudgeR),
+            )
+            if (selHasLink) {
+                val wiring = engine.editor.isWiringActive()
+                GameUiPrimitives.drawIconCentered(
+                    batch, sprites.icLink, selLink, 26f,
+                    tint = if (wiring) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.ACCENT_PRIMARY,
+                    pressed = isPressed(selLink),
+                )
             }
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "DEL", selDelete.x + 24f, scy, 0.30f, GameUiPalette.TEXT_ON_ACCENT)
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icDelete, selDelete, 26f,
+                tint = GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(selDelete),
+            )
+        }
+
+        // Tooltip text
+        if (tooltipLabel != null) {
+            GameUiPrimitives.drawCenteredText(
+                batch, sprites.font, layout, tooltipLabel,
+                tooltipRect.x + tooltipRect.w * 0.5f,
+                tooltipRect.y + tooltipRect.h * 0.5f,
+                0.28f, GameUiPalette.TEXT_PRIMARY,
+            )
         }
         batch.end()
     }
@@ -974,17 +1295,25 @@ class WorkshopHudAndModals(
 
     private fun layoutTitleCard() {
         val cw = 520f
-        val ch = 430f
+        val ch = 396f
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
         val bw = 420f
         val bx = cx + (cw - bw) * 0.5f
-        titleCampaign.set(bx, cy + 236f, bw, 56f)
-        titleSandbox.set(bx, cy + 168f, bw, 52f)
-        titleHowTo.set(bx, cy + 104f, bw, 48f)
-        titleSettings.set(bx, cy + 40f, 202f, 48f)
-        titleAbout.set(bx + 218f, cy + 40f, 202f, 48f)
+        titleCampaign.set(bx, cy + 206f, bw, 56f)
+        titleSandbox.set(bx, cy + 136f, bw, 52f)
+
+        // Centered row of 3 icon-only utility buttons (84x52u, 24u gaps)
+        val utilW = 84f
+        val utilH = 52f
+        val utilGap = 24f
+        val rowW = utilW * 3f + utilGap * 2f
+        val rowX = cx + (cw - rowW) * 0.5f
+        val rowY = cy + 44f
+        titleHowTo.set(rowX, rowY, utilW, utilH)
+        titleSettings.set(rowX + utilW + utilGap, rowY, utilW, utilH)
+        titleAbout.set(rowX + (utilW + utilGap) * 2f, rowY, utilW, utilH)
     }
 
     private fun renderTitleScreen(batch: SpriteBatch, shapes: ShapeRenderer, progress: PersistedProgress) {
@@ -993,26 +1322,40 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, titleCampaign, GameUiPalette.ACCENT_PRIMARY, null, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, titleSandbox, GameUiPalette.ACCENT_SUCCESS, null, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, titleHowTo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, titleSettings, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, titleAbout, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
+        GameUiPrimitives.drawButtonFilled(shapes, titleCampaign, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(titleCampaign))
+        GameUiPrimitives.drawButtonFilled(shapes, titleSandbox, GameUiPalette.ACCENT_SUCCESS, null, pressed = isPressed(titleSandbox))
+        GameUiPrimitives.drawButtonFilled(shapes, titleHowTo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(titleHowTo))
+        GameUiPrimitives.drawButtonFilled(shapes, titleSettings, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(titleSettings))
+        GameUiPrimitives.drawButtonFilled(shapes, titleAbout, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(titleAbout))
         shapes.end()
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 382f, 0.72f, GameUiPalette.ACCENT_WARN)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 346f, 0.72f, GameUiPalette.ACCENT_WARN)
         GameUiPrimitives.drawCenteredText(
             batch, sprites.font, layout,
-            "16-BIT CONTRAPTION WORKSHOP  |  STARS: ${progress.totalStars} / 90",
-            cx, modalCard.y + 334f, 0.34f, GameUiPalette.TEXT_SECONDARY,
+            "16-BIT CONTRAPTION WORKSHOP  |  ${progress.totalStars} / 90",
+            cx - 12f, modalCard.y + 296f, 0.34f, GameUiPalette.TEXT_SECONDARY,
         )
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CAMPAIGN (30 PUZZLES)", cx, titleCampaign.y + 28f, 0.44f, GameUiPalette.TEXT_ON_ACCENT)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "FREEFORM SANDBOX", cx, titleSandbox.y + 26f, 0.42f, GameUiPalette.TEXT_ON_ACCENT)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HOW TO TINKER", cx, titleHowTo.y + 24f, 0.38f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "SETTINGS", titleSettings.x + 101f, titleSettings.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "ABOUT", titleAbout.x + 101f, titleAbout.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawIconAt(
+            batch, sprites.icStarFilled,
+            cx - 12f + layout.width * 0.5f + 13f, modalCard.y + 296f,
+            18f, GameUiPalette.ACCENT_WARN,
+        )
+
+        GameUiPrimitives.drawIconLeftOfText(
+            batch, sprites.icPlay, sprites.font, layout, "CAMPAIGN (30)",
+            titleCampaign, 24f, 0.44f, GameUiPalette.TEXT_ON_ACCENT,
+            gap = 12f, centered = true, pressed = isPressed(titleCampaign),
+        )
+        GameUiPrimitives.drawIconLeftOfText(
+            batch, sprites.icWrench, sprites.font, layout, "SANDBOX",
+            titleSandbox, 24f, 0.42f, GameUiPalette.TEXT_ON_ACCENT,
+            gap = 12f, centered = true, pressed = isPressed(titleSandbox),
+        )
+        GameUiPrimitives.drawIconCentered(batch, sprites.icHelp, titleHowTo, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(titleHowTo))
+        GameUiPrimitives.drawIconCentered(batch, sprites.icSettings, titleSettings, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(titleSettings))
+        GameUiPrimitives.drawIconCentered(batch, sprites.icInfo, titleAbout, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(titleAbout))
         batch.end()
     }
 
@@ -1022,7 +1365,7 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        chapterBack.set(cx + 20f, cy + ch - 64f, 96f, 48f)
+        chapterBack.set(cx + 20f, cy + ch - 64f, 56f, 48f)
 
         val tabW = 148f
         val tabGap = 10f
@@ -1050,13 +1393,17 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, chapterBack, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 10f)
+        GameUiPrimitives.drawButtonFilled(
+            shapes, chapterBack, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
+            pressed = isPressed(chapterBack),
+        )
         for (i in 0 until 5) {
             val active = (i + 1) == selectedChapter
             GameUiPrimitives.drawButtonFilled(
                 shapes, chapterTabs[i],
                 if (active) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
-                GameUiPalette.BORDER_SUBTLE, 10f,
+                if (active) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(chapterTabs[i]),
             )
         }
         val puzzles = PuzzleCatalog.puzzlesForChapter(selectedChapter)
@@ -1066,23 +1413,31 @@ class WorkshopHudAndModals(
                 shapes, puzzleCards[i],
                 GameUiPalette.SURFACE_ELEVATED,
                 if (stars > 0) GameUiPalette.ACCENT_SUCCESS else GameUiPalette.BORDER_SUBTLE,
-                12f,
+                pressed = isPressed(puzzleCards[i]),
             )
         }
         shapes.end()
 
         batch.begin()
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "BACK", chapterBack.x + 48f, chapterBack.y + 24f, 0.34f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawIconCentered(
+            batch, sprites.icBack, chapterBack, 26f,
+            tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(chapterBack),
+        )
+        val headerCx = modalCard.x + modalCard.w * 0.5f + 10f
         GameUiPrimitives.drawCenteredText(
             batch, sprites.font, layout,
-            "CAMPAIGN CHAPTERS  |  STARS: ${progress.totalStars} / 90",
-            modalCard.x + modalCard.w * 0.5f + 32f, modalCard.y + modalCard.h - 40f, 0.44f, GameUiPalette.TEXT_PRIMARY,
+            "CAMPAIGN CHAPTERS  |  ${progress.totalStars} / 90",
+            headerCx, modalCard.y + modalCard.h - 40f, 0.44f, GameUiPalette.TEXT_PRIMARY,
+        )
+        GameUiPrimitives.drawIconAt(
+            batch, sprites.icStarFilled,
+            headerCx + layout.width * 0.5f + 14f, modalCard.y + modalCard.h - 40f,
+            20f, GameUiPalette.ACCENT_WARN,
         )
         for (i in 0 until 5) {
             val active = (i + 1) == selectedChapter
-            val label = "CH ${i + 1}"
             GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, label,
+                batch, sprites.font, layout, CHAPTER_TAB_LABELS[i],
                 chapterTabs[i].x + 74f, chapterTabs[i].y + 24f, 0.34f,
                 if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
             )
@@ -1091,27 +1446,54 @@ class WorkshopHudAndModals(
             val p = puzzles[i]
             val c = puzzleCards[i]
             val stars = progress.records[p.id]?.stars ?: 0
-            val starStr = "*".repeat(stars) + "-".repeat(3 - stars)
             GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "${p.id} ${p.title}".take(20), c.x + 14f, c.y + c.h - 24f, 0.32f, GameUiPalette.ACCENT_WARN)
             GameUiPrimitives.drawLeftText(batch, sprites.font, layout, p.goalSummary.take(24), c.x + 14f, c.y + 62f, 0.27f, GameUiPalette.TEXT_SECONDARY)
-            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "STARS: [$starStr]", c.x + 14f, c.y + 26f, 0.32f, if (stars > 0) GameUiPalette.ACCENT_SUCCESS else GameUiPalette.TEXT_SECONDARY)
+            // 3 crisp 16-bit star icons
+            for (s in 0 until 3) {
+                val earned = s < stars
+                GameUiPrimitives.drawIconAt(
+                    batch,
+                    if (earned) sprites.icStarFilled else sprites.icStarEmpty,
+                    c.x + 26f + s * 28f,
+                    c.y + 26f,
+                    22f,
+                    tint = if (earned) GameUiPalette.ACCENT_WARN else GameUiPalette.TEXT_SECONDARY,
+                    alpha = if (earned) 1f else 0.45f,
+                )
+            }
         }
         batch.end()
     }
 
     private fun layoutPauseModal() {
-        val cw = 400f
-        val ch = 408f
+        val cw = 420f
+        val ch = 280f
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        val bw = 320f
-        val bx = cx + 40f
-        modalBtn1.set(bx, cy + 284f, bw, 50f)
-        modalBtn2.set(bx, cy + 222f, bw, 48f)
-        modalBtn3.set(bx, cy + 160f, bw, 48f)
-        modalBtn4.set(bx, cy + 98f, bw, 48f)
-        modalBtn5.set(bx, cy + 36f, bw, 48f)
+
+        // Primary centered Play/Resume icon button
+        modalBtn1.set(cx + (cw - 240f) * 0.5f, cy + 136f, 240f, 56f)
+
+        // Secondary horizontal icon row (56x56u each, 14u gaps)
+        val sz = 56f
+        val gap = 14f
+        val rowY = cy + 44f
+        if (engine.isSandboxMode()) {
+            val rowW = sz * 3f + gap * 2f
+            val sx = cx + (cw - rowW) * 0.5f
+            modalBtn2.set(sx, rowY, sz, sz)
+            modalBtn3.set(sx + sz + gap, rowY, sz, sz)
+            modalBtn4.set(0f, 0f, 0f, 0f)
+            modalBtn5.set(sx + (sz + gap) * 2f, rowY, sz, sz)
+        } else {
+            val rowW = sz * 4f + gap * 3f
+            val sx = cx + (cw - rowW) * 0.5f
+            modalBtn2.set(sx, rowY, sz, sz)
+            modalBtn3.set(sx + sz + gap, rowY, sz, sz)
+            modalBtn4.set(sx + (sz + gap) * 2f, rowY, sz, sz)
+            modalBtn5.set(sx + (sz + gap) * 3f, rowY, sz, sz)
+        }
     }
 
     private fun renderPauseModal(batch: SpriteBatch, shapes: ShapeRenderer) {
@@ -1120,37 +1502,50 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_PRIMARY, null, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn3, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn4, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn5, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(modalBtn1))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn2))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn3, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn3))
+        if (!engine.isSandboxMode()) {
+            GameUiPrimitives.drawButtonFilled(shapes, modalBtn4, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn4))
+        }
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn5, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn5))
         shapes.end()
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "WORKSHOP PAUSED", cx, modalCard.y + 366f, 0.50f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "RESUME", cx, modalBtn1.y + 25f, 0.40f, GameUiPalette.TEXT_ON_ACCENT)
-        val btn2Label = if (engine.isSimulatingOrSolved()) "STOP & EDIT" else "RESET BLUEPRINT"
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, btn2Label, cx, modalBtn2.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "SETTINGS", cx, modalBtn3.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
-        val btn4Label = if (engine.isSandboxMode()) "MAIN MENU" else "CHAPTER SELECT"
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, btn4Label, cx, modalBtn4.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "TITLE SCREEN", cx, modalBtn5.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "WORKSHOP PAUSED", cx, modalCard.y + 236f, 0.50f, GameUiPalette.TEXT_PRIMARY)
+
+        GameUiPrimitives.drawIconCentered(batch, sprites.icPlay, modalBtn1, 30f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(modalBtn1))
+        GameUiPrimitives.drawIconCentered(
+            batch,
+            if (engine.isSimulatingOrSolved()) sprites.icStop else sprites.icReset,
+            modalBtn2, 28f,
+            tint = if (engine.isSimulatingOrSolved()) GameUiPalette.ACCENT_DANGER else GameUiPalette.TEXT_PRIMARY,
+            pressed = isPressed(modalBtn2),
+        )
+        GameUiPrimitives.drawIconCentered(batch, sprites.icSettings, modalBtn3, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(modalBtn3))
+        if (!engine.isSandboxMode()) {
+            GameUiPrimitives.drawIconCentered(batch, sprites.icChapters, modalBtn4, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(modalBtn4))
+        }
+        GameUiPrimitives.drawIconCentered(batch, sprites.icHome, modalBtn5, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(modalBtn5))
         batch.end()
     }
 
     private fun layoutSolvedModal() {
         val cw = 420f
-        val ch = 356f
+        val ch = 324f
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        val bw = 340f
-        val bx = cx + 40f
-        modalBtn1.set(bx, cy + 160f, bw, 52f)
-        modalBtn2.set(bx, cy + 94f, bw, 48f)
-        modalBtn3.set(bx, cy + 28f, bw, 48f)
+
+        modalBtn1.set(cx + (cw - 240f) * 0.5f, cy + 108f, 240f, 56f)
+        val secW = 108f
+        val secH = 52f
+        val secGap = 20f
+        val secRowW = secW * 2f + secGap
+        val sx = cx + (cw - secRowW) * 0.5f
+        modalBtn2.set(sx, cy + 36f, secW, secH)
+        modalBtn3.set(sx + secW + secGap, cy + 36f, secW, secH)
     }
 
     private fun renderSolvedModal(batch: SpriteBatch, shapes: ShapeRenderer) {
@@ -1159,23 +1554,43 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_SUCCESS, null, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn3, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 12f)
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_SUCCESS, null, pressed = isPressed(modalBtn1))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn2))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn3, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn3))
         shapes.end()
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
         val stars = engine.lastSolvedStars
-        val starStr = "*".repeat(stars) + "-".repeat(3 - stars)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION SOLVED!", cx, modalCard.y + 314f, 0.48f, GameUiPalette.ACCENT_SUCCESS)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "STARS: [$starStr]", cx, modalCard.y + 266f, 0.44f, GameUiPalette.ACCENT_WARN)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION SOLVED!", cx, modalCard.y + 282f, 0.48f, GameUiPalette.ACCENT_SUCCESS)
+
+        // 3 large crisp 32x32u star icons
+        val starSpacing = 46f
+        val starY = modalCard.y + 234f
+        for (s in 0 until 3) {
+            val earned = s < stars
+            GameUiPrimitives.drawIconAt(
+                batch,
+                if (earned) sprites.icStarFilled else sprites.icStarEmpty,
+                cx + (s - 1) * starSpacing,
+                starY,
+                32f,
+                tint = if (earned) GameUiPalette.ACCENT_WARN else GameUiPalette.TEXT_SECONDARY,
+                alpha = if (earned) 1f else 0.45f,
+            )
+        }
+
         val timeText = String.format(java.util.Locale.US, "TIME: %.1fS  |  PARTS: %d", engine.simTimeSec, engine.lastSolvedPartsUsed)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, timeText, cx, modalCard.y + 228f, 0.34f, GameUiPalette.TEXT_SECONDARY)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, timeText, cx, modalCard.y + 190f, 0.34f, GameUiPalette.TEXT_SECONDARY)
+
         val hasNext = engine.currentPuzzle?.let { PuzzleCatalog.nextPuzzle(it.id) != null } ?: false
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, if (hasNext) "NEXT PUZZLE" else "CHAPTERS", cx, modalBtn1.y + 26f, 0.42f, GameUiPalette.TEXT_ON_ACCENT)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "REPLAY CLEAN", cx, modalBtn2.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "TWEAK BLUEPRINT", cx, modalBtn3.y + 24f, 0.36f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawIconCentered(
+            batch,
+            if (hasNext) sprites.icNext else sprites.icChapters,
+            modalBtn1, 30f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(modalBtn1),
+        )
+        GameUiPrimitives.drawIconCentered(batch, sprites.icReset, modalBtn2, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(modalBtn2))
+        GameUiPrimitives.drawIconCentered(batch, sprites.icWrench, modalBtn3, 28f, GameUiPalette.TEXT_PRIMARY, pressed = isPressed(modalBtn3))
         batch.end()
     }
 
@@ -1185,7 +1600,7 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        sheetClose.set(cx + cw - 124f, cy + 20f, 104f, 48f)
+        sheetClose.set(cx + cw - 72f, cy + ch - 64f, 52f, 48f)
     }
 
     private fun renderHowToSheet(batch: SpriteBatch, shapes: ShapeRenderer) {
@@ -1195,26 +1610,27 @@ class WorkshopHudAndModals(
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
         for (i in 0 until 3) {
-            GameUiPrimitives.drawRoundedRectFilled(shapes, modalCard.x + 24f + i * 242f, modalCard.y + 88f, 226f, 224f, 12f, GameUiPalette.SURFACE_ELEVATED)
+            GameUiPrimitives.drawRoundedRectFilled(shapes, modalCard.x + 24f + i * 242f, modalCard.y + 42f, 226f, 260f, 12f, GameUiPalette.SURFACE_ELEVATED)
         }
-        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, 12f)
+        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         shapes.end()
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HOW TO TINKER", cx, modalCard.y + 356f, 0.50f, GameUiPalette.ACCENT_PRIMARY)
-        val cards = listOf(
-            Triple("1. PLACE & NUDGE", "Drag parts from right bin.", "+44u thumb offset & 4u pad."),
-            Triple("2. TAP TO CONNECT", "Tap Rope/Belt or LINK.", "Tap Source -> Pulley -> Goal."),
-            Triple("3. PULL PLAY LEVER", "Press PLAY to test physics.", "STOP resets at 0 ms."),
-        )
-        for (i in cards.indices) {
+        for (i in 0 until 3) {
             val x = modalCard.x + 137f + i * 242f
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, cards[i].first, x, modalCard.y + 266f, 0.34f, GameUiPalette.ACCENT_WARN)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, cards[i].second, x, modalCard.y + 206f, 0.28f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, cards[i].third, x, modalCard.y + 162f, 0.27f, GameUiPalette.TEXT_SECONDARY)
+            val iconTex = when (i) {
+                0 -> sprites.icToolbox
+                1 -> sprites.icLink
+                else -> sprites.icPlay
+            }
+            GameUiPrimitives.drawIconAt(batch, iconTex, x, modalCard.y + 258f, 32f, GameUiPalette.ACCENT_PRIMARY)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, HOW_TO_TITLES[i], x, modalCard.y + 210f, 0.34f, GameUiPalette.ACCENT_WARN)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, HOW_TO_LINE1[i], x, modalCard.y + 156f, 0.28f, GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, HOW_TO_LINE2[i], x, modalCard.y + 114f, 0.27f, GameUiPalette.TEXT_SECONDARY)
         }
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "GOT IT", sheetClose.x + 52f, sheetClose.y + 24f, 0.36f, GameUiPalette.TEXT_ON_ACCENT)
+        GameUiPrimitives.drawIconCentered(batch, sprites.icCheck, sheetClose, 26f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
         batch.end()
     }
 
@@ -1224,7 +1640,7 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        sheetClose.set(cx + cw - 124f, cy + ch - 64f, 104f, 48f)
+        sheetClose.set(cx + cw - 72f, cy + ch - 64f, 52f, 48f)
         val rowW = 320f
         for (i in 0 until 8) {
             val col = i / 4
@@ -1239,33 +1655,79 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, 10f)
+        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         for (i in 0 until 8) {
             val border = if (i == 7) GameUiPalette.ACCENT_DANGER else GameUiPalette.BORDER_SUBTLE
-            GameUiPrimitives.drawButtonFilled(shapes, setRows[i], GameUiPalette.SURFACE_ELEVATED, border, 10f)
+            GameUiPrimitives.drawButtonFilled(shapes, setRows[i], GameUiPalette.SURFACE_ELEVATED, border, pressed = isPressed(setRows[i]))
+            // Compact status pill indicator on rows 0..5
+            if (i <= 5) {
+                val r = setRows[i]
+                val pillW = if (i == 3) 86f else 56f
+                val pillH = 28f
+                settingsPillRect.set(r.x + r.w - pillW - 12f, r.y + (r.h - pillH) * 0.5f, pillW, pillH)
+                val isOn = when (i) {
+                    0 -> s.soundEnabled
+                    1 -> s.musicEnabled
+                    2 -> s.hapticsEnabled
+                    3 -> s.assistMode == AssistMode.ASSISTED
+                    4 -> s.snapGridDefault
+                    else -> s.reducedMotion
+                }
+                GameUiPrimitives.drawRoundedRectFilled(
+                    shapes,
+                    settingsPillRect.x, settingsPillRect.y, settingsPillRect.w, settingsPillRect.h,
+                    6f,
+                    if (isOn) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.BG_CANVAS,
+                )
+            }
         }
         shapes.end()
 
         batch.begin()
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "WORKSHOP SETTINGS", modalCard.x + 28f, modalCard.y + modalCard.h - 40f, 0.46f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "DONE", sheetClose.x + 52f, sheetClose.y + 24f, 0.34f, GameUiPalette.TEXT_ON_ACCENT)
+        GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
 
-        val items = listOf(
-            "SOUND FX" to if (s.soundEnabled) "ON" else "OFF",
-            "MUSIC" to if (s.musicEnabled) "ON" else "OFF",
-            "HAPTICS" to if (s.hapticsEnabled) "ON" else "OFF",
-            "TRAJECTORY" to s.assistMode.label.uppercase(),
-            "SNAP GRID" to if (s.snapGridDefault) "ON" else "OFF",
-            "REDUCED MOTION" to if (s.reducedMotion) "ON" else "OFF",
-            "ABOUT" to "INFO >",
-            "RESET STARS" to "CLEAR",
-        )
-        for (i in items.indices) {
+        for (i in 0 until 8) {
             val r = setRows[i]
+            val icon = when (i) {
+                0 -> if (s.soundEnabled) sprites.icSoundOn else sprites.icSoundOff
+                1 -> sprites.icMusic
+                2 -> sprites.icHaptics
+                3 -> sprites.icTrajectory
+                4 -> sprites.icGrid
+                5 -> sprites.icMotion
+                6 -> sprites.icInfo
+                else -> sprites.icDelete
+            }
             val labelCol = if (i == 7) GameUiPalette.ACCENT_DANGER else GameUiPalette.TEXT_PRIMARY
-            val valCol = if (i == 7) GameUiPalette.ACCENT_DANGER else GameUiPalette.ACCENT_PRIMARY
-            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, items[i].first, r.x + 14f, r.y + 28f, 0.32f, labelCol)
-            GameUiPrimitives.drawRightText(batch, sprites.font, layout, items[i].second, r.x + r.w - 14f, r.y + 28f, 0.32f, valCol)
+            GameUiPrimitives.drawIconLeftOfText(
+                batch, icon, sprites.font, layout, SETTINGS_LABELS[i], r,
+                iconSize = 22f, textScale = 0.30f, color = labelCol,
+                gap = 10f, centered = false, leftPad = 14f, pressed = isPressed(r),
+            )
+            val cy = r.y + r.h * 0.5f - (if (isPressed(r)) 1.5f else 0f)
+            if (i <= 5) {
+                val pillW = if (i == 3) 86f else 56f
+                val pillCx = r.x + r.w - pillW * 0.5f - 12f
+                val isOn = when (i) {
+                    0 -> s.soundEnabled
+                    1 -> s.musicEnabled
+                    2 -> s.hapticsEnabled
+                    3 -> s.assistMode == AssistMode.ASSISTED
+                    4 -> s.snapGridDefault
+                    else -> s.reducedMotion
+                }
+                val valText = when (i) {
+                    3 -> if (isOn) "ASSIST" else "CLASSIC"
+                    else -> if (isOn) "ON" else "OFF"
+                }
+                val valCol = if (isOn) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY
+                GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, valText, pillCx, cy, 0.26f, valCol)
+            } else if (i == 6) {
+                GameUiPrimitives.drawIconAt(batch, sprites.icArrowRight, r.x + r.w - 26f, cy, 20f, GameUiPalette.ACCENT_PRIMARY)
+            } else {
+                GameUiPrimitives.drawRightText(batch, sprites.font, layout, "CLEAR", r.x + r.w - 14f, cy, 0.30f, GameUiPalette.ACCENT_DANGER)
+            }
         }
         batch.end()
     }
@@ -1276,8 +1738,8 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        modalBtn1.set(cx + 28f, cy + 28f, 174f, 52f) // Cancel (safe default)
-        modalBtn2.set(cx + 218f, cy + 28f, 174f, 52f) // Confirm reset
+        modalBtn1.set(cx + 28f, cy + 28f, 174f, 52f)
+        modalBtn2.set(cx + 218f, cy + 28f, 174f, 52f)
     }
 
     private fun renderResetConfirmSheet(batch: SpriteBatch, shapes: ShapeRenderer) {
@@ -1286,28 +1748,36 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_PRIMARY, null, 10f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.ACCENT_DANGER, null, 10f)
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(modalBtn1))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.ACCENT_DANGER, null, pressed = isPressed(modalBtn2))
         shapes.end()
 
         batch.begin()
         val cx = modalCard.x + modalCard.w * 0.5f
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "RESET CAMPAIGN STARS?", cx, modalCard.y + 168f, 0.40f, GameUiPalette.ACCENT_DANGER)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Clears all puzzle star records.", cx, modalCard.y + 124f, 0.30f, GameUiPalette.TEXT_SECONDARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CANCEL", modalBtn1.x + 87f, modalBtn1.y + 26f, 0.36f, GameUiPalette.TEXT_ON_ACCENT)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "RESET", modalBtn2.x + 87f, modalBtn2.y + 26f, 0.36f, GameUiPalette.TEXT_ON_ACCENT)
+        GameUiPrimitives.drawIconLeftOfText(
+            batch, sprites.icClose, sprites.font, layout, "CANCEL", modalBtn1,
+            iconSize = 20f, textScale = 0.34f, color = GameUiPalette.TEXT_ON_ACCENT,
+            gap = 8f, centered = true, pressed = isPressed(modalBtn1),
+        )
+        GameUiPrimitives.drawIconLeftOfText(
+            batch, sprites.icDelete, sprites.font, layout, "RESET", modalBtn2,
+            iconSize = 20f, textScale = 0.34f, color = GameUiPalette.TEXT_ON_ACCENT,
+            gap = 8f, centered = true, pressed = isPressed(modalBtn2),
+        )
         batch.end()
     }
 
     private fun layoutAboutSheet() {
         val cw = 500f
-        val ch = 390f
+        val ch = 368f
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        modalBtn1.set(cx + 40f, cy + 92f, 200f, 48f)
-        modalBtn2.set(cx + 260f, cy + 92f, 200f, 48f)
-        sheetClose.set(cx + 150f, cy + 24f, 200f, 48f)
+        sheetClose.set(cx + cw - 72f, cy + ch - 64f, 52f, 48f)
+        modalBtn1.set(cx + 40f, cy + 32f, 200f, 48f)
+        modalBtn2.set(cx + 260f, cy + 32f, 200f, 48f)
     }
 
     private fun renderAboutSheet(batch: SpriteBatch, shapes: ShapeRenderer) {
@@ -1316,9 +1786,9 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 10f)
-        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 10f)
-        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, 12f)
+        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn1))
+        GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn2))
         shapes.end()
 
         batch.begin()
@@ -1326,15 +1796,15 @@ class WorkshopHudAndModals(
         val lw = 88f
         val lh = lw * (logo.height.toFloat() / logo.width.toFloat())
         val cx = modalCard.x + modalCard.w * 0.5f
-        batch.draw(logo, cx - lw * 0.5f, modalCard.y + 292f, lw, lh)
+        batch.draw(logo, cx - lw * 0.5f, modalCard.y + 258f, lw, lh)
 
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 264f, 0.46f, GameUiPalette.ACCENT_WARN)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE", cx, modalCard.y + 224f, 0.30f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline-first - No data collected", cx, modalCard.y + 188f, 0.30f, GameUiPalette.ACCENT_SUCCESS)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HappyPuppyApps", cx, modalCard.y + 158f, 0.28f, GameUiPalette.TEXT_SECONDARY)
+        GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 228f, 0.46f, GameUiPalette.ACCENT_WARN)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE", cx, modalCard.y + 186f, 0.30f, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline-first - No data collected", cx, modalCard.y + 150f, 0.30f, GameUiPalette.ACCENT_SUCCESS)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HappyPuppyApps", cx, modalCard.y + 116f, 0.28f, GameUiPalette.TEXT_SECONDARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "PRIVACY POLICY", modalBtn1.x + 100f, modalBtn1.y + 24f, 0.30f, GameUiPalette.TEXT_PRIMARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "RATE ON PLAY", modalBtn2.x + 100f, modalBtn2.y + 24f, 0.30f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CLOSE", cx, sheetClose.y + 24f, 0.36f, GameUiPalette.TEXT_ON_ACCENT)
         batch.end()
     }
 
@@ -1344,7 +1814,7 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        sheetClose.set(cx + cw - 124f, cy + ch - 60f, 104f, 48f)
+        sheetClose.set(cx + cw - 72f, cy + ch - 60f, 52f, 48f)
 
         for (i in 0 until 4) envGravBtns[i].set(cx + 28f + i * 176f, cy + 300f, 166f, 48f)
         for (i in 0 until 3) envAirBtns[i].set(cx + 28f + i * 234f, cy + 216f, 220f, 48f)
@@ -1358,27 +1828,45 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, 10f)
+        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         for (i in GravityPreset.entries.indices) {
             val active = engine.editor.gravity == GravityPreset.entries[i]
-            GameUiPrimitives.drawButtonFilled(shapes, envGravBtns[i], if (active) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, envGravBtns[i],
+                if (active) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
+                if (active) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(envGravBtns[i]),
+            )
         }
         for (i in AirPressurePreset.entries.indices) {
             val active = engine.editor.airPressure == AirPressurePreset.entries[i]
-            GameUiPrimitives.drawButtonFilled(shapes, envAirBtns[i], if (active) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, envAirBtns[i],
+                if (active) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
+                if (active) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(envAirBtns[i]),
+            )
         }
         for (i in BackdropTheme.entries.indices) {
             val active = engine.editor.backdrop == BackdropTheme.entries[i]
-            GameUiPrimitives.drawButtonFilled(shapes, envBgBtns[i], if (active) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, envBgBtns[i],
+                if (active) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED,
+                if (active) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = isPressed(envBgBtns[i]),
+            )
         }
         for (i in 0 until 3) {
-            GameUiPrimitives.drawButtonFilled(shapes, envTemplateBtns[i], GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_SUCCESS, 8f)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, envTemplateBtns[i], GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_SUCCESS,
+                pressed = isPressed(envTemplateBtns[i]),
+            )
         }
         shapes.end()
 
         batch.begin()
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "SANDBOX ENVIRONMENT", modalCard.x + 28f, modalCard.y + modalCard.h - 36f, 0.44f, GameUiPalette.ACCENT_WARN)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "DONE", sheetClose.x + 52f, sheetClose.y + 24f, 0.34f, GameUiPalette.TEXT_ON_ACCENT)
+        GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
 
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "GRAVITY", modalCard.x + 28f, modalCard.y + 362f, 0.30f, GameUiPalette.TEXT_SECONDARY)
         for (i in GravityPreset.entries.indices) {
@@ -1391,10 +1879,9 @@ class WorkshopHudAndModals(
             GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, AirPressurePreset.entries[i].label.uppercase(), envAirBtns[i].x + 110f, envAirBtns[i].y + 24f, 0.30f, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
         }
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "WORKSHOP SCENE", modalCard.x + 28f, modalCard.y + 194f, 0.30f, GameUiPalette.TEXT_SECONDARY)
-        val bgShort = listOf("WOOD", "CLOCK", "ATTIC", "LAB", "LUNAR")
         for (i in BackdropTheme.entries.indices) {
             val active = engine.editor.backdrop == BackdropTheme.entries[i]
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, bgShort[i], envBgBtns[i].x + 65f, envBgBtns[i].y + 24f, 0.30f, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, BACKDROP_SHORT_LABELS[i], envBgBtns[i].x + 65f, envBgBtns[i].y + 24f, 0.30f, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
         }
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "LOAD SAMPLE CONTRAPTION", modalCard.x + 28f, modalCard.y + 104f, 0.30f, GameUiPalette.TEXT_SECONDARY)
         val tmpls = PuzzleCatalog.sandboxTemplates
@@ -1410,11 +1897,11 @@ class WorkshopHudAndModals(
         val cx = (worldW - cw) * 0.5f
         val cy = (worldH - ch) * 0.5f
         modalCard.set(cx, cy, cw, ch)
-        sheetClose.set(cx + cw - 124f, cy + ch - 60f, 104f, 48f)
+        sheetClose.set(cx + cw - 72f, cy + ch - 60f, 52f, 48f)
         for (i in 0 until 6) {
             val y = cy + ch - 130f - i * 54f
-            slotSaveBtns[i].set(cx + cw - 244f, y, 100f, 48f)
-            slotLoadBtns[i].set(cx + cw - 132f, y, 100f, 48f)
+            slotLoadBtns[i].set(cx + cw - 28f - 56f, y, 56f, 48f)
+            slotSaveBtns[i].set(slotLoadBtns[i].x - 10f - 56f, y, 56f, 48f)
         }
     }
 
@@ -1424,33 +1911,61 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, 10f)
+        GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         for (i in 0 until 6) {
             val slot = progress.sandboxSlots[i]
-            GameUiPrimitives.drawRoundedRectFilled(shapes, modalCard.x + 28f, slotSaveBtns[i].y, 388f, 48f, 8f, GameUiPalette.SURFACE_ELEVATED)
-            GameUiPrimitives.drawButtonFilled(shapes, slotSaveBtns[i], GameUiPalette.ACCENT_WARN, null, 8f)
+            val cardW = slotSaveBtns[i].x - (modalCard.x + 28f) - 10f
+            GameUiPrimitives.drawRoundedRectFilled(shapes, modalCard.x + 28f, slotSaveBtns[i].y, cardW, 48f, 8f, GameUiPalette.SURFACE_ELEVATED)
+            GameUiPrimitives.drawButtonFilled(
+                shapes, slotSaveBtns[i], GameUiPalette.ACCENT_WARN, null,
+                pressed = isPressed(slotSaveBtns[i]),
+            )
             GameUiPrimitives.drawButtonFilled(
                 shapes, slotLoadBtns[i],
-                if (slot.hasData) GameUiPalette.ACCENT_SUCCESS else GameUiPalette.BG_CANVAS,
-                GameUiPalette.BORDER_SUBTLE, 8f,
+                if (slot.hasData) GameUiPalette.ACCENT_SUCCESS else GameUiPalette.SURFACE_DISABLED,
+                if (slot.hasData) null else GameUiPalette.BORDER_SUBTLE,
+                pressed = slot.hasData && isPressed(slotLoadBtns[i]),
+                disabled = !slot.hasData,
             )
         }
         shapes.end()
 
         batch.begin()
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "SANDBOX SAVE SLOTS", modalCard.x + 28f, modalCard.y + modalCard.h - 36f, 0.44f, GameUiPalette.ACCENT_SUCCESS)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "DONE", sheetClose.x + 52f, sheetClose.y + 24f, 0.34f, GameUiPalette.TEXT_ON_ACCENT)
+        GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
         for (i in 0 until 6) {
             val slot = progress.sandboxSlots[i]
             val cy = slotSaveBtns[i].y + 24f
             val info = if (slot.hasData) "${slot.name} (${slot.blueprint?.parts?.size ?: 0} parts)" else "Slot ${i + 1} (Empty)"
             GameUiPrimitives.drawLeftText(batch, sprites.font, layout, info, modalCard.x + 42f, cy, 0.30f, GameUiPalette.TEXT_PRIMARY)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "SAVE", slotSaveBtns[i].x + 50f, cy, 0.30f, GameUiPalette.TEXT_ON_ACCENT)
-            GameUiPrimitives.drawCenteredText(
-                batch, sprites.font, layout, "LOAD", slotLoadBtns[i].x + 50f, cy, 0.30f,
-                if (slot.hasData) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY,
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icSlots, slotSaveBtns[i], 26f,
+                tint = GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(slotSaveBtns[i]),
+            )
+            GameUiPrimitives.drawIconCentered(
+                batch, sprites.icLoad, slotLoadBtns[i], 26f,
+                tint = if (slot.hasData) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.ICON_DISABLED,
+                pressed = slot.hasData && isPressed(slotLoadBtns[i]),
             )
         }
         batch.end()
+    }
+
+    private companion object {
+        val CHAPTER_TAB_LABELS = arrayOf("CH 1", "CH 2", "CH 3", "CH 4", "CH 5")
+        val BACKDROP_SHORT_LABELS = arrayOf("WOOD", "CLOCK", "ATTIC", "LAB", "LUNAR")
+        val SETTINGS_LABELS = arrayOf(
+            "SOUND FX",
+            "MUSIC",
+            "HAPTICS",
+            "TRAJECTORY",
+            "SNAP GRID",
+            "REDUCED MOTION",
+            "ABOUT",
+            "RESET STARS",
+        )
+        val HOW_TO_TITLES = arrayOf("1. PLACE & NUDGE", "2. TAP TO CONNECT", "3. PULL PLAY LEVER")
+        val HOW_TO_LINE1 = arrayOf("Drag parts from right bin.", "Tap Rope/Belt or Link icon.", "Tap Play to test physics.")
+        val HOW_TO_LINE2 = arrayOf("+44u thumb offset & 4u pad.", "Tap Source -> Pulley -> Goal.", "Stop resets cleanly at 0 ms.")
     }
 }

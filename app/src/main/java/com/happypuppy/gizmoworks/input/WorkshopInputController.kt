@@ -79,6 +79,7 @@ class WorkshopInputController(
         rubberBandWorldY = null
         isDockCollapsed = false
         hudAndModals.dockCollapsed = false
+        hudAndModals.setPressedUiPoint(null, null)
     }
 
     fun resetCameraFit() {
@@ -110,6 +111,7 @@ class WorkshopInputController(
 
         // 1. Modals & non-workshop phases consume all input cleanly
         if (hudAndModals.isModalBlocking() || !isWorkshopPhase()) {
+            hudAndModals.setPressedUiPoint(ux, uy)
             hudAndModals.handleTap(ux, uy)
             return true
         }
@@ -123,6 +125,7 @@ class WorkshopInputController(
             dragAnchorWorldY = null
             isDockCollapsed = false
             hudAndModals.dockCollapsed = false
+            hudAndModals.setPressedUiPoint(null, null)
             pinchPrevDist = hypot(pointerUiX[activePointer] - ux, pointerUiY[activePointer] - uy).coerceAtLeast(10f)
             pinchPrevMidX = (pointerUiX[activePointer] + ux) * 0.5f
             pinchPrevMidY = (pointerUiY[activePointer] + uy) * 0.5f
@@ -133,9 +136,11 @@ class WorkshopInputController(
         activePointer = pointer
 
         // 3. Top HUD Bar / Selection Bar / Parts Dock UI hit-testing first
+        hudAndModals.setPressedUiPoint(ux, uy)
         if (hudAndModals.handleTopHudOrSelectionTap(ux, uy, onFitCamera = ::resetCameraFit)) {
             return true
         }
+        hudAndModals.setPressedUiPoint(null, null)
 
         // 4. Parts Dock tile touch (Edit modes only)
         if (!engine.isSimulatingOrSolved()) {
@@ -241,8 +246,23 @@ class WorkshopInputController(
             return true
         }
 
-        if (pointer != activePointer) return false
-        if (hudAndModals.isModalBlocking() || engine.isSimulatingOrSolved()) return true
+        if (pointer != activePointer) {
+            if (hudAndModals.isModalBlocking() || !isWorkshopPhase()) {
+                hudAndModals.setPressedUiPoint(ux, uy)
+                return true
+            }
+            return false
+        }
+        if (hudAndModals.isModalBlocking() || engine.isSimulatingOrSolved()) {
+            hudAndModals.setPressedUiPoint(ux, uy)
+            return true
+        }
+
+        if (draggingFromBinType == null && draggingPartId == null) {
+            hudAndModals.setPressedUiPoint(ux, uy)
+        } else {
+            hudAndModals.setPressedUiPoint(null, null)
+        }
 
         val (wx, wy) = unprojectWorld(screenX, screenY)
         rubberBandWorldX = wx
@@ -296,6 +316,9 @@ class WorkshopInputController(
         if (pointer == secondPointer) {
             secondPointer = -1
             return true
+        }
+        if (activePointer == -1 || pointer == activePointer) {
+            hudAndModals.setPressedUiPoint(null, null)
         }
         if (pointer != activePointer) return false
         activePointer = -1
