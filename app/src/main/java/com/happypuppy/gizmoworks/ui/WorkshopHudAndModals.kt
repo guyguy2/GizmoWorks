@@ -1784,8 +1784,11 @@ class WorkshopHudAndModals(
         layoutAboutSheet()
         GameUiPrimitives.drawModalBackdropAndCard(shapes, 0f, 0f, worldW, worldH, modalCard, GameUiPalette.ACCENT_WARN)
 
+        val cx = modalCard.x + modalCard.w * 0.5f
+
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
+        GameUiPrimitives.drawRoundedRectFilled(shapes, cx - 136f, modalCard.y + 137f, 272f, 26f, 13f, GameUiPalette.SURFACE_ELEVATED)
         GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         GameUiPrimitives.drawButtonFilled(shapes, modalBtn1, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn1))
         GameUiPrimitives.drawButtonFilled(shapes, modalBtn2, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE, pressed = isPressed(modalBtn2))
@@ -1795,14 +1798,13 @@ class WorkshopHudAndModals(
         val logo = sprites.happyPuppyLogo
         val lw = 88f
         val lh = lw * (logo.height.toFloat() / logo.width.toFloat())
-        val cx = modalCard.x + modalCard.w * 0.5f
         batch.draw(logo, cx - lw * 0.5f, modalCard.y + 258f, lw, lh)
 
         GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, modalCard.y + 228f, 0.46f, GameUiPalette.ACCENT_WARN)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE", cx, modalCard.y + 186f, 0.30f, GameUiPalette.TEXT_PRIMARY)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline-first - No data collected", cx, modalCard.y + 150f, 0.30f, GameUiPalette.ACCENT_SUCCESS)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HappyPuppyApps", cx, modalCard.y + 116f, 0.28f, GameUiPalette.TEXT_SECONDARY)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline - Ad-free - No data collected", cx, modalCard.y + 150f, 0.30f, GameUiPalette.ACCENT_SUCCESS)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Happy Puppy Apps", cx, modalCard.y + 116f, 0.28f, GameUiPalette.TEXT_SECONDARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "PRIVACY POLICY", modalBtn1.x + 100f, modalBtn1.y + 24f, 0.30f, GameUiPalette.TEXT_PRIMARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "RATE ON PLAY", modalBtn2.x + 100f, modalBtn2.y + 24f, 0.30f, GameUiPalette.TEXT_PRIMARY)
         batch.end()
