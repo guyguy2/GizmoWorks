@@ -4,10 +4,13 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Gear outer silhouette + dark hub ring with bold lightning cutout -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M50,27 L58,27 L59,34 L65,36 L70,32 L76,38 L72,44 L74,50 L81,51 L81,59 L74,60 L72,66 L76,71 L70,77 L64,73 L58,75 L57,82 L49,82 L48,75 L42,73 L37,77 L31,71 L35,65 L33,59 L26,58 L26,50 L33,49 L35,43 L31,38 L37,32 L43,36 L49,34 Z M54,41 A13,13 0 1,0 54,67 A13,13 0 1,0 54,41 Z" />
+        android:fillType="evenOdd"
+        android:pathData="M50,29 H58 V35.5 C61,36.2 63.8,37.4 66.2,39.2 L70.8,34.6 L76.4,40.2 L71.8,44.8 C73.6,47.2 74.8,50 75.5,53 H82 V61 H75.5 C74.8,64 73.6,66.8 71.8,69.2 L76.4,73.8 L70.8,79.4 L66.2,74.8 C63.8,76.6 61,77.8 58,78.5 V85 H50 V78.5 C47,77.8 44.2,76.6 41.8,74.8 L37.2,79.4 L31.6,73.8 L36.2,69.2 C34.4,66.8 33.2,64 32.5,61 H26 V53 H32.5 C33.2,50 34.4,47.2 36.2,44.8 L31.6,40.2 L37.2,34.6 L41.8,39.2 C44.2,37.4 47,36.2 50,35.5 Z M54,44 a13,13 0 1 1 -0.01,0 Z" />
+    <!-- Center lightning bolt -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M52,47 L57,47 L53.5,53.5 L58,53.5 L51.5,61 L53.5,55.5 L49.5,55.5 Z" />
+        android:pathData="M56,47 L47,58 H53 L51,67 L61,55 H55 Z" />
 </vector>
