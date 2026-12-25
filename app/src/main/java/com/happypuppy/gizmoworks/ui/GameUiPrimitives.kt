@@ -37,24 +37,6 @@ object GameUiPalette {
     val ACCENT_SUCCESS: Color = Color.valueOf("34D399")
 }
 
-data class HitRect(
-    var x: Float = 0f,
-    var y: Float = 0f,
-    var w: Float = 0f,
-    var h: Float = 0f,
-) {
-    fun set(nx: Float, ny: Float, nw: Float, nh: Float): HitRect {
-        x = nx
-        y = ny
-        w = nw
-        h = nh
-        return this
-    }
-
-    fun contains(px: Float, py: Float): Boolean =
-        w > 0f && h > 0f && px >= x && px <= x + w && py >= y && py <= y + h
-}
-
 object GameUiPrimitives {
     private val tmpFill = Color()
 
@@ -273,7 +255,8 @@ object GameUiPrimitives {
         batch.setColor(color.r, color.g, color.b, color.a)
         batch.draw(texture, startX, cy - dh * 0.5f, dw, dh)
         batch.setColor(1f, 1f, 1f, 1f)
-        font.draw(batch, layout, startX + dw + gap, cy + layout.height * 0.5f)
+        val textCenterY = WorkshopTypography.opticalCenterY(cy, textScale)
+        font.draw(batch, layout, startX + dw + gap, textCenterY + layout.height * 0.5f)
     }
 
     fun drawCenteredText(
@@ -283,13 +266,14 @@ object GameUiPrimitives {
         text: String,
         centerX: Float,
         centerY: Float,
-        scale: Float = 0.5f,
+        scale: Float = WorkshopTypography.ROW_LABEL,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
         font.data.setScale(scale)
         font.color = color
         layout.setText(font, text)
-        font.draw(batch, layout, centerX - layout.width * 0.5f, centerY + layout.height * 0.5f)
+        val opticalY = WorkshopTypography.opticalCenterY(centerY, scale)
+        font.draw(batch, layout, centerX - layout.width * 0.5f, opticalY + layout.height * 0.5f)
     }
 
     fun drawLeftText(
@@ -299,13 +283,14 @@ object GameUiPrimitives {
         text: String,
         x: Float,
         centerY: Float,
-        scale: Float = 0.5f,
+        scale: Float = WorkshopTypography.ROW_LABEL,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
         font.data.setScale(scale)
         font.color = color
         layout.setText(font, text)
-        font.draw(batch, layout, x, centerY + layout.height * 0.5f)
+        val opticalY = WorkshopTypography.opticalCenterY(centerY, scale)
+        font.draw(batch, layout, x, opticalY + layout.height * 0.5f)
     }
 
     fun drawRightText(
@@ -315,12 +300,13 @@ object GameUiPrimitives {
         text: String,
         rightX: Float,
         centerY: Float,
-        scale: Float = 0.5f,
+        scale: Float = WorkshopTypography.ROW_LABEL,
         color: Color = GameUiPalette.TEXT_PRIMARY,
     ) {
         font.data.setScale(scale)
         font.color = color
         layout.setText(font, text)
-        font.draw(batch, layout, rightX - layout.width, centerY + layout.height * 0.5f)
+        val opticalY = WorkshopTypography.opticalCenterY(centerY, scale)
+        font.draw(batch, layout, rightX - layout.width, opticalY + layout.height * 0.5f)
     }
 }

@@ -20,8 +20,8 @@ object WorkshopConstants {
     const val TOP_HUD_Y = 488f
     const val TOP_HUD_H = 52f
 
-    const val DOCK_EXPANDED_X = 800f
-    const val DOCK_EXPANDED_W = 152f
+    const val DOCK_EXPANDED_X = 796f
+    const val DOCK_EXPANDED_W = 160f
     const val DOCK_COLLAPSED_W = 36f
 
     const val SNAP_GRID_SIZE = 8f
