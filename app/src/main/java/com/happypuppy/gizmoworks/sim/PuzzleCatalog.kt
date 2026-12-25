@@ -17,8 +17,14 @@ object PuzzleCatalog {
 
     val allPuzzles: List<PuzzleDefinition> by lazy { buildAllPuzzles() }
 
+    private val puzzlesByChapter: Array<List<PuzzleDefinition>> by lazy {
+        Array(6) { ch ->
+            if (ch in 1..5) allPuzzles.filter { it.chapter == ch } else emptyList()
+        }
+    }
+
     fun puzzlesForChapter(chapter: Int): List<PuzzleDefinition> =
-        allPuzzles.filter { it.chapter == chapter }
+        if (chapter in 1..5) puzzlesByChapter[chapter] else emptyList()
 
     fun findById(id: String): PuzzleDefinition? =
         allPuzzles.firstOrNull { it.id == id }

@@ -15,6 +15,7 @@ import com.happypuppy.gizmoworks.sim.PlacedPart
 import com.happypuppy.gizmoworks.sim.SimEvent
 import com.happypuppy.gizmoworks.sim.WorkshopConstants
 import com.happypuppy.gizmoworks.ui.GameUiPrimitives
+import com.happypuppy.gizmoworks.ui.WorkshopMotionPolicy
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -48,8 +49,10 @@ class ContraptionRenderer(
     )
 
     private val particles = Array(96) { Particle() }
-    private val trajectoryArc = ArrayList<Pair<Float, Float>>(28)
     private val partsById = HashMap<Int, PlacedPart>(48)
+    private val compatTargetIds = HashSet<Int>(32)
+    private val polyX = FloatArray(16)
+    private val polyY = FloatArray(16)
 
     private var animClock = 0f
     private val tmpColor = Color()
@@ -66,11 +69,22 @@ class ContraptionRenderer(
     private val arcColor = Color(0.13f, 0.83f, 0.93f, 0.65f)
     private val crosshairColor = Color(0.13f, 0.83f, 0.93f, 0.90f)
 
+    // Pre-allocated particle palette (zero per-event Color heap allocations)
+    private val particleCrateColor = Color(0.72f, 0.48f, 0.25f, 1f)
+    private val particleBalloonRed = Color(0.88f, 0.11f, 0.28f, 1f)
+    private val particleBalloonYellow = Color(0.98f, 0.80f, 0.08f, 1f)
+    private val particleBasketColor = Color(0.20f, 0.83f, 0.60f, 1f)
+    private val particleRocketColor = Color(0.96f, 0.62f, 0.04f, 1f)
+    private val particleSmokeColor = Color(0.88f, 0.91f, 0.95f, 0.8f)
+    private val particleExhaustFire = Color(0.96f, 0.62f, 0.04f, 0.9f)
+    private val particleExhaustSmoke = Color(0.85f, 0.88f, 0.92f, 0.7f)
+
     fun resetPools() {
         for (p in particles) p.active = false
     }
 
-    fun consumeEvents(events: List<SimEvent>, engine: ContraptionEngine) {
+    fun consumeEvents(events: List<SimEvent>, engine: ContraptionEngine, reducedMotion: Boolean = false) {
+        if (!WorkshopMotionPolicy.allowParticles(reducedMotion)) return
         for (ev in events) {
             if (ev is SimEvent.BurstFx) {
                 val count = when (ev.kind) {
@@ -84,11 +98,11 @@ class ContraptionRenderer(
                     val angle = engine.prng.nextFloat() * 2f * PI.toFloat()
                     val speed = 45f + engine.prng.nextFloat() * 140f
                     val col = when (ev.kind) {
-                        "crate_splinter" -> Color(0.72f, 0.48f, 0.25f, 1f)
-                        "balloon_pop" -> if (i % 2 == 0) Color(0.88f, 0.11f, 0.28f, 1f) else Color(0.98f, 0.80f, 0.08f, 1f)
-                        "basket_swish" -> Color(0.20f, 0.83f, 0.60f, 1f)
-                        "rocket_ignition" -> Color(0.96f, 0.62f, 0.04f, 1f)
-                        else -> Color(0.88f, 0.91f, 0.95f, 0.8f)
+                        "crate_splinter" -> particleCrateColor
+                        "balloon_pop" -> if (i % 2 == 0) particleBalloonRed else particleBalloonYellow
+                        "basket_swish" -> particleBasketColor
+                        "rocket_ignition" -> particleRocketColor
+                        else -> particleSmokeColor
                     }
                     spawnParticle(
                         x = ev.x,
@@ -104,8 +118,14 @@ class ContraptionRenderer(
         }
     }
 
-    fun stepVisuals(dt: Float, engine: ContraptionEngine) {
-        animClock += dt
+    fun stepVisuals(dt: Float, engine: ContraptionEngine, reducedMotion: Boolean = false) {
+        if (!reducedMotion) {
+            animClock += dt
+        }
+        if (!WorkshopMotionPolicy.allowParticles(reducedMotion)) {
+            resetPools()
+            return
+        }
         for (p in particles) {
             if (!p.active) continue
             p.life += dt
@@ -132,7 +152,7 @@ class ContraptionRenderer(
                         vy = -sin(rad) * (90f + engine.prng.nextFloat() * 60f),
                         maxLife = 0.26f,
                         size = 4f,
-                        color = if (engine.prng.nextFloat() > 0.4f) Color(0.96f, 0.62f, 0.04f, 0.9f) else Color(0.85f, 0.88f, 0.92f, 0.7f),
+                        color = if (engine.prng.nextFloat() > 0.4f) particleExhaustFire else particleExhaustSmoke,
                     )
                 }
             }
@@ -176,6 +196,7 @@ class ContraptionRenderer(
         dragAnchorY: Float? = null,
         rubberBandX: Float? = null,
         rubberBandY: Float? = null,
+        reducedMotion: Boolean = false,
     ) {
         val parts = engine.activeParts
         val connectors = engine.activeConnectors
@@ -207,12 +228,12 @@ class ContraptionRenderer(
         batch.begin()
         for (p in parts) {
             if (p.type.category.ordinal >= 1 && !p.type.isDynamic) {
-                drawPlacedPartSprite(batch, p)
+                drawPlacedPartSprite(batch, p, reducedMotion)
             }
         }
         for (p in parts) {
             if (p.type.isDynamic) {
-                drawPlacedPartSprite(batch, p)
+                drawPlacedPartSprite(batch, p, reducedMotion)
             }
         }
         batch.setColor(1f, 1f, 1f, 1f)
@@ -221,16 +242,19 @@ class ContraptionRenderer(
         // 5. Vector FX, Wind Cones, Assisted Trajectory Arc, Selection & Wiring Overlays
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        renderWindCones(shapes, parts)
-        renderParticles(shapes)
+        renderWindCones(shapes, parts, reducedMotion)
+        if (WorkshopMotionPolicy.allowParticles(reducedMotion)) {
+            renderParticles(shapes)
+        }
         if (!engine.isSimulatingOrSolved()) {
-            engine.computeAssistedTrajectoryArc(trajectoryArc)
-            if (trajectoryArc.size >= 2) {
+            val arcCount = engine.ensureAssistedTrajectoryArc()
+            if (arcCount >= 2) {
                 shapes.color = arcColor
-                for (i in trajectoryArc.indices) {
-                    val pt = trajectoryArc[i]
-                    val r = 2.6f * (1f - i / (trajectoryArc.size * 1.4f))
-                    shapes.circle(pt.first, pt.second, r.coerceAtLeast(1.2f), 8)
+                val arcX = engine.cachedTrajectoryX
+                val arcY = engine.cachedTrajectoryY
+                for (i in 0 until arcCount) {
+                    val r = 2.6f * (1f - i / (arcCount * 1.4f))
+                    shapes.circle(arcX[i], arcY[i], r.coerceAtLeast(1.2f), 8)
                 }
             }
         }
@@ -252,9 +276,9 @@ class ContraptionRenderer(
             }
 
             if (engine.editor.isWiringActive()) {
-                val compatIds = engine.editor.compatibleTargetPartIds()
-                val pulse = 4f * sin((animClock * 7f).toDouble()).toFloat()
-                for (pid in compatIds) {
+                engine.editor.fillCompatibleTargetPartIds(compatTargetIds)
+                val pulse = WorkshopMotionPolicy.socketPulseOffset(animClock, reducedMotion)
+                for (pid in compatTargetIds) {
                     val target = partsById[pid] ?: continue
                     shapes.color = socketRingColor
                     shapes.circle(target.x, target.y, 26f + pulse, 20)
@@ -264,9 +288,10 @@ class ContraptionRenderer(
                     val fromPart = partsById[fromId]
                     if (fromPart != null) {
                         val sockName = engine.editor.pendingFromSocket ?: "belt"
-                        val startPt = fromPart.socketWorldPos(sockName)
+                        val sx = fromPart.socketWorldX(sockName)
+                        val sy = fromPart.socketWorldY(sockName)
                         shapes.color = wireOnColor
-                        shapes.line(startPt.first, startPt.second, rubberBandX, rubberBandY)
+                        shapes.line(sx, sy, rubberBandX, rubberBandY)
                     }
                 }
             }
@@ -308,39 +333,43 @@ class ContraptionRenderer(
 
             when (edge.type) {
                 ConnectorType.ROPE -> {
-                    val pts = ConnectorGraph.polylinePoints(edge, partsById)
+                    val count = ConnectorGraph.fillPolylineXY(edge, partsById, polyX, polyY)
                     shapes.color = if (edge.burnTimer > 0.05f) ropeBurnColor else ropeColor
-                    for (i in 0 until pts.size - 1) {
-                        shapes.rectLine(pts[i].first, pts[i].second, pts[i + 1].first, pts[i + 1].second, 3.2f)
+                    for (i in 0 until count - 1) {
+                        shapes.rectLine(polyX[i], polyY[i], polyX[i + 1], polyY[i + 1], 3.2f)
                     }
                 }
                 ConnectorType.FAN_BELT -> {
-                    val pA = a.socketWorldPos(edge.fromSocket)
-                    val pB = b.socketWorldPos(edge.toSocket)
-                    val dx = pB.first - pA.first
-                    val dy = pB.second - pA.second
+                    val ax = a.socketWorldX(edge.fromSocket)
+                    val ay = a.socketWorldY(edge.fromSocket)
+                    val bx = b.socketWorldX(edge.toSocket)
+                    val by = b.socketWorldY(edge.toSocket)
+                    val dx = bx - ax
+                    val dy = by - ay
                     val len = hypot(dx, dy).coerceAtLeast(1f)
                     val nx = -dy / len
                     val ny = dx / len
                     val offset = 10f
                     shapes.color = if (edge.activeTorque > 0f) beltActiveColor else beltColor
-                    shapes.rectLine(pA.first + nx * offset, pA.second + ny * offset, pB.first + nx * offset, pB.second + ny * offset, 3.0f)
-                    shapes.rectLine(pA.first - nx * offset, pA.second - ny * offset, pB.first - nx * offset, pB.second - ny * offset, 3.0f)
+                    shapes.rectLine(ax + nx * offset, ay + ny * offset, bx + nx * offset, by + ny * offset, 3.0f)
+                    shapes.rectLine(ax - nx * offset, ay - ny * offset, bx - nx * offset, by - ny * offset, 3.0f)
                 }
                 ConnectorType.WIRE -> {
-                    val pA = a.socketWorldPos(edge.fromSocket)
-                    val pB = b.socketWorldPos(edge.toSocket)
+                    val ax = a.socketWorldX(edge.fromSocket)
+                    val ay = a.socketWorldY(edge.fromSocket)
+                    val bx = b.socketWorldX(edge.toSocket)
+                    val by = b.socketWorldY(edge.toSocket)
                     shapes.color = if (edge.activeSignal) wireOnColor else wireOffColor
-                    shapes.rectLine(pA.first, pA.second, pB.first, pB.second, 2.6f)
-                    shapes.circle(pA.first, pA.second, 4f, 10)
-                    shapes.circle(pB.first, pB.second, 4f, 10)
+                    shapes.rectLine(ax, ay, bx, by, 2.6f)
+                    shapes.circle(ax, ay, 4f, 10)
+                    shapes.circle(bx, by, 4f, 10)
                 }
             }
         }
         shapes.end()
     }
 
-    private fun renderWindCones(shapes: ShapeRenderer, parts: List<PlacedPart>) {
+    private fun renderWindCones(shapes: ShapeRenderer, parts: List<PlacedPart>, reducedMotion: Boolean) {
         for (p in parts) {
             if (!p.alive) continue
             val isFan = p.type == PartType.ELECTRIC_FAN && p.powered
@@ -364,7 +393,7 @@ class ContraptionRenderer(
             val perpY = dirX
             shapes.color = windColor
             for (s in 1..4) {
-                val frac = ((animClock * 1.9f + s * 0.25f) % 1f)
+                val frac = WorkshopMotionPolicy.windStreamlinePhase(animClock, s, reducedMotion)
                 val dist = 28f + frac * reach
                 val spread = 14f + frac * 22f
                 for (lane in -1..1) {
@@ -386,7 +415,7 @@ class ContraptionRenderer(
         }
     }
 
-    private fun drawPlacedPartSprite(batch: SpriteBatch, p: PlacedPart) {
+    private fun drawPlacedPartSprite(batch: SpriteBatch, p: PlacedPart, reducedMotion: Boolean) {
         if (p.popped && p.popAnimTimer > 0f) {
             val fxTex = if (p.popAnimTimer > 0.11f) sprites.fxBalloonPop1 else sprites.fxBalloonPop2
             drawCenteredSprite(batch, fxTex, p.x, p.y, 48f, 48f, 0f, false)
@@ -424,12 +453,16 @@ class ContraptionRenderer(
             }
             PartType.HAMSTER_WHEEL -> {
                 drawCenteredSprite(batch, sprites.hamsterCage, p.x, p.y, p.effectiveWidth, p.effectiveHeight, p.rotationVisualDeg, false)
-                val runnerTex = if (!p.powered || ((animClock * 10f).toInt() % 2 == 0)) sprites.hamsterRunner1 else sprites.hamsterRunner2
+                val runnerTex = if (WorkshopMotionPolicy.isAlternateAnimationFrame(animClock, 10f, p.powered, reducedMotion)) {
+                    sprites.hamsterRunner2
+                } else {
+                    sprites.hamsterRunner1
+                }
                 drawCenteredSprite(batch, runnerTex, p.x, p.y - 7f, 32f, 20f, 0f, p.flipped)
             }
             PartType.ELECTRIC_FAN -> {
                 drawCenteredSprite(batch, sprites.electricFan, p.x, p.y, p.effectiveWidth, p.effectiveHeight * 0.85f, p.angleDeg, false)
-                val bladeRot = if (p.powered) animClock * 720f else p.angleDeg
+                val bladeRot = WorkshopMotionPolicy.fanBladeAngle(p.angleDeg, animClock, p.powered, reducedMotion)
                 val rad = p.angleDeg * (PI.toFloat() / 180f)
                 drawCenteredSprite(batch, sprites.fanBlades, p.x + cos(rad) * 16f, p.y + sin(rad) * 16f, 28f, 28f, bladeRot, false)
             }
@@ -442,7 +475,11 @@ class ContraptionRenderer(
             PartType.CANDLE -> {
                 drawCenteredSprite(batch, sprites.candle, p.x, p.y, p.effectiveWidth, p.effectiveHeight, 0f, false)
                 if (p.lit) {
-                    val flameTex = if (((animClock * 12f).toInt() % 2) == 0) sprites.fxFlame1 else sprites.fxFlame2
+                    val flameTex = if (WorkshopMotionPolicy.isAlternateAnimationFrame(animClock, 12f, true, reducedMotion)) {
+                        sprites.fxFlame2
+                    } else {
+                        sprites.fxFlame1
+                    }
                     drawCenteredSprite(batch, flameTex, p.x, p.y + 25f, 14f, 24f, 0f, false)
                 }
             }

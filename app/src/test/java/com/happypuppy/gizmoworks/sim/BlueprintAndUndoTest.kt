@@ -25,6 +25,34 @@ class BlueprintAndUndoTest {
     }
 
     @Test
+    fun findPartAtPrefersEditablePartsOverNearbyLockedPartsAndUsesRotatedObb() {
+        val editor = BlueprintEditor().apply {
+            isSandbox = true
+            snapGridEnabled = false
+        }
+        // Puzzle 4-3 scenario: editable CANDLE placed near a locked BOTTLE_ROCKET
+        val lockedRocket = PlacedPart(1, PartType.BOTTLE_ROCKET, 280f, 152f, locked = true)
+        val lockedWall = PlacedPart(2, PartType.STEEL_WALL, 400f, 120f, widthOverride = 280f, locked = true)
+        editor.parts.add(lockedRocket)
+        editor.parts.add(lockedWall)
+
+        val candle = editor.addPart(PartType.CANDLE, 296f, 136f)!!
+        val ball = editor.addPart(PartType.TENNIS_BALL, 400f, 168f)!! // 48u above 280u wide horizontal wall
+
+        val hitCandle = editor.findPartAt(296f, 136f, preferEditable = true)
+        assertNotNull("Expected editable candle to be selectable next to locked rocket", hitCandle)
+        assertEquals("Editable candle must win over locked rocket", candle.id, hitCandle!!.id)
+
+        val hitBall = editor.findPartAt(400f, 168f, preferEditable = true)
+        assertNotNull("Expected editable ball to be selectable above wide locked wall", hitBall)
+        assertEquals("Editable ball must win over wide locked wall", ball.id, hitBall!!.id)
+
+        // Point well above the horizontal wall (60u above) must NOT hit the 280u wide wall's square AABB
+        val emptySpaceHit = editor.findPartAt(480f, 180f, preferEditable = false)
+        assertNull("Horizontal wall hit box must use rotated OBB height, not oversized width square", emptySpaceHit)
+    }
+
+    @Test
     fun rotateFlipNudgeAndDeleteUpdateSelectedPartAndBinCount() {
         val puzzle = PuzzleCatalog.findById("2-2")!! // CONVEYOR_BELT x1, FAN_BELT x1
         val editor = BlueprintEditor()
@@ -122,6 +150,55 @@ class BlueprintAndUndoTest {
         )
         engine.computeAssistedTrajectoryArc(points)
         assertTrue("Classic mode disables trajectory preview", points.isEmpty())
+    }
+
+    @Test
+    fun trajectoryArcCachesAcrossIdleFramesAndRecomputesOnlyOnBlueprintMutation() {
+        val puzzle = PuzzleCatalog.findById("1-1")!!
+        val engine = ContraptionEngine()
+        engine.loadCampaignPuzzle(puzzle)
+
+        val rev0 = engine.editor.revision
+        engine.ensureAssistedTrajectoryArc()
+        assertEquals(1, engine.trajectoryRecomputeCount)
+
+        // Calling repeatedly on idle edit frames must NOT recompute
+        repeat(60) { engine.ensureAssistedTrajectoryArc() }
+        assertEquals("Idle edit frames must reuse cached trajectory arc", 1, engine.trajectoryRecomputeCount)
+        assertEquals(rev0, engine.editor.revision)
+
+        // Mutations bump revision and trigger exactly one recompute
+        val plank = engine.editor.addPart(PartType.WOOD_PLANK, 220f, 260f, angleDeg = -15f)!!
+        assertTrue(engine.editor.revision > rev0)
+        engine.ensureAssistedTrajectoryArc()
+        assertEquals(2, engine.trajectoryRecomputeCount)
+
+        val revAfterAdd = engine.editor.revision
+        engine.editor.movePart(plank.id, 240f, 260f)
+        assertTrue(engine.editor.revision > revAfterAdd)
+        engine.editor.rotateSelected(15f)
+        engine.editor.flipSelected()
+        engine.editor.gravity = GravityPreset.MOON
+        engine.editor.airPressure = AirPressurePreset.DENSE
+        engine.editor.undo()
+        engine.editor.redo()
+        engine.ensureAssistedTrajectoryArc()
+        assertEquals(3, engine.trajectoryRecomputeCount)
+    }
+
+    @Test
+    fun pinchZoomSpreadingZoomsInAndPinchingZoomsOut() {
+        val zoomedIn = com.happypuppy.gizmoworks.input.WorkshopInputController.computeNextPinchZoom(1.0f, 100f, 200f)
+        assertEquals(2.0f, zoomedIn, 0.001f)
+
+        val zoomedOut = com.happypuppy.gizmoworks.input.WorkshopInputController.computeNextPinchZoom(2.0f, 200f, 100f)
+        assertEquals(1.0f, zoomedOut, 0.001f)
+
+        val clampedMax = com.happypuppy.gizmoworks.input.WorkshopInputController.computeNextPinchZoom(1.5f, 100f, 300f)
+        assertEquals(2.0f, clampedMax, 0.001f)
+
+        val clampedMin = com.happypuppy.gizmoworks.input.WorkshopInputController.computeNextPinchZoom(1.0f, 200f, 50f)
+        assertEquals(1.0f, clampedMin, 0.001f)
     }
 
     private fun ContraptionEngine.addPartIfPossibleForTest() {

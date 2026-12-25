@@ -17,8 +17,16 @@ object MechanismSystems {
         connectors: List<ConnectorEdge>,
         dt: Float,
         events: MutableList<SimEvent>,
+        scratch: SimScratch? = null,
     ) {
-        val byId = HashMap<Int, PlacedPart>(parts.size * 2)
+        val byId = if (scratch != null) {
+            scratch.byId.clear()
+            scratch.byId
+        } else {
+            HashMap(parts.size * 2)
+        }
+        val polyX = scratch?.polyX ?: FloatArray(16)
+        val polyY = scratch?.polyY ?: FloatArray(16)
         for (p in parts) {
             byId[p.id] = p
             if (p.cooldownTimer > 0f) p.cooldownTimer = max(0f, p.cooldownTimer - dt)
@@ -28,8 +36,8 @@ object MechanismSystems {
             }
         }
 
-        stepCandles(parts, connectors, byId, dt, events)
-        stepScissors(parts, connectors, byId, events)
+        stepCandles(parts, connectors, byId, polyX, polyY, dt, events)
+        stepScissors(parts, connectors, byId, polyX, polyY, events)
         stepBoxingGloves(parts, dt, events)
         stepGoalBaskets(parts, events)
         stepSpikeStrips(parts, events)
@@ -39,6 +47,8 @@ object MechanismSystems {
         parts: List<PlacedPart>,
         connectors: List<ConnectorEdge>,
         byId: Map<Int, PlacedPart>,
+        polyX: FloatArray,
+        polyY: FloatArray,
         dt: Float,
         events: MutableList<SimEvent>,
     ) {
@@ -96,13 +106,13 @@ object MechanismSystems {
             // Burn ROPE segments passing near the candle flame (0.35 s)
             for (edge in connectors) {
                 if (!edge.intact || edge.type != ConnectorType.ROPE) continue
-                val pts = ConnectorGraph.polylinePoints(edge, byId)
+                val count = ConnectorGraph.fillPolylineXY(edge, byId, polyX, polyY)
                 var touchesFlame = false
-                for (i in 0 until pts.size - 1) {
+                for (i in 0 until count - 1) {
                     val dist = pointToSegmentDistance(
                         flameX, flameY,
-                        pts[i].first, pts[i].second,
-                        pts[i + 1].first, pts[i + 1].second,
+                        polyX[i], polyY[i],
+                        polyX[i + 1], polyY[i + 1],
                     )
                     if (dist <= 22f) {
                         touchesFlame = true
@@ -170,6 +180,8 @@ object MechanismSystems {
         parts: List<PlacedPart>,
         connectors: List<ConnectorEdge>,
         byId: Map<Int, PlacedPart>,
+        polyX: FloatArray,
+        polyY: FloatArray,
         events: MutableList<SimEvent>,
     ) {
         for (scissors in parts) {
@@ -177,12 +189,12 @@ object MechanismSystems {
             // Sever any ROPE segment passing through the blade zone
             for (edge in connectors) {
                 if (!edge.intact || edge.type != ConnectorType.ROPE) continue
-                val pts = ConnectorGraph.polylinePoints(edge, byId)
-                for (i in 0 until pts.size - 1) {
+                val count = ConnectorGraph.fillPolylineXY(edge, byId, polyX, polyY)
+                for (i in 0 until count - 1) {
                     val dist = pointToSegmentDistance(
                         scissors.x, scissors.y,
-                        pts[i].first, pts[i].second,
-                        pts[i + 1].first, pts[i + 1].second,
+                        polyX[i], polyY[i],
+                        polyX[i + 1], polyY[i + 1],
                     )
                     if (dist <= 28f) {
                         edge.intact = false
@@ -209,7 +221,7 @@ object MechanismSystems {
                 val punchTipY = glove.y
 
                 for (target in parts) {
-                    if (!target.alive || target.popped || target.shattered) continue
+                    if (!target.alive || target.popped || target.shattered || target.inBasket) continue
                     when {
                         target.type.isDynamic -> {
                             val d = hypot(target.x - punchTipX, target.y - punchTipY)

@@ -54,7 +54,22 @@ class ContraptionEngine(
     private var accumulator: Float = 0f
     private var goalSettleTimer: Float = 0f
     private val pendingEvents = ArrayList<SimEvent>(16)
+    private val simScratch = SimScratch()
+    private val previewScratch = SimScratch()
+    private val previewEvents = ArrayList<SimEvent>(8)
     val prng = SplitMix64()
+
+    // Cached ASSISTED trajectory arc (recomputed only when blueprint revision / assistMode / phase changes)
+    val cachedTrajectoryX = FloatArray(32)
+    val cachedTrajectoryY = FloatArray(32)
+    var cachedTrajectoryCount: Int = 0
+        private set
+    private var cachedTrajectoryRevision: Long = Long.MIN_VALUE
+    private var cachedTrajectoryAssistMode: AssistMode? = null
+    private var cachedTrajectoryPhase: GamePhase? = null
+    private var cachedTrajectoryMaxPoints: Int = -1
+    var trajectoryRecomputeCount: Int = 0
+        private set
 
     val activeParts: List<PlacedPart>
         get() = if (isSimulatingOrSolved()) simParts else editor.parts
@@ -196,6 +211,10 @@ class ContraptionEngine(
         return hintStage
     }
 
+    fun dismissHint() {
+        hintStage = 0
+    }
+
     fun applyReferenceSolutionForTest() {
         val puzzle = currentPuzzle ?: return
         val taggedParts = HashMap<String, PlacedPart>()
@@ -250,15 +269,15 @@ class ContraptionEngine(
         simTimeSec += dt
 
         // 1. Circuit & Torque Graph
-        ConnectorGraph.updateCircuitsAndTorque(simParts, simConnectors, dt, pendingEvents)
+        ConnectorGraph.updateCircuitsAndTorque(simParts, simConnectors, dt, pendingEvents, simScratch)
         // 2. Environmental & Wind Forces
         ContraptionPhysics.stepForces(simParts, editor.gravity, editor.airPressure, dt)
         // 3. Rigid-Body & Kinematic Surfaces
         ContraptionPhysics.stepBodiesAndCollisions(simParts, dt, pendingEvents)
         // 4. Rope & Pulley Solver
-        ConnectorGraph.solveRopesAndPulleys(simParts, simConnectors, dt, pendingEvents)
+        ConnectorGraph.solveRopesAndPulleys(simParts, simConnectors, dt, pendingEvents, simScratch)
         // 5. Mechanism & Thermal Triggers
-        MechanismSystems.stepMechanisms(simParts, simConnectors, dt, pendingEvents)
+        MechanismSystems.stepMechanisms(simParts, simConnectors, dt, pendingEvents, simScratch)
 
         // 6. Goal Evaluation (campaign puzzles only)
         val puzzle = currentPuzzle
@@ -316,34 +335,68 @@ class ContraptionEngine(
     }
 
     /**
+     * Ensures [cachedTrajectoryX]/[cachedTrajectoryY]/[cachedTrajectoryCount] are up-to-date for
+     * the current blueprint revision, assist mode, and phase without recomputing on idle edit frames.
+     */
+    fun ensureAssistedTrajectoryArc(maxPoints: Int = 24): Int {
+        val clampedMax = maxPoints.coerceIn(1, cachedTrajectoryX.size)
+        val assistMode = progress.settings.assistMode
+        val rev = editor.revision
+        if (cachedTrajectoryRevision == rev &&
+            cachedTrajectoryAssistMode == assistMode &&
+            cachedTrajectoryPhase == phase &&
+            cachedTrajectoryMaxPoints == clampedMax
+        ) {
+            return cachedTrajectoryCount
+        }
+
+        cachedTrajectoryRevision = rev
+        cachedTrajectoryAssistMode = assistMode
+        cachedTrajectoryPhase = phase
+        cachedTrajectoryMaxPoints = clampedMax
+        cachedTrajectoryCount = 0
+
+        if (assistMode != AssistMode.ASSISTED) return 0
+        if (phase != GamePhase.EDITING && phase != GamePhase.SANDBOX_EDIT) return 0
+
+        val previewParts = editor.parts.map { it.copyBlueprint() }
+        val targetBall = previewParts.firstOrNull {
+            it.type == PartType.BASKETBALL || it.type == PartType.TENNIS_BALL || it.type == PartType.BOWLING_BALL || it.type == PartType.BALLOON
+        } ?: return 0
+
+        trajectoryRecomputeCount++
+        val previewConns = editor.connectors.map { it.copyBlueprint() }
+        previewEvents.clear()
+        val totalTicks = 60 // 1.0 second at 60 Hz
+        val sampleStride = (totalTicks / clampedMax).coerceAtLeast(1)
+
+        var count = 0
+        for (tick in 0 until totalTicks) {
+            ConnectorGraph.updateCircuitsAndTorque(previewParts, previewConns, WorkshopConstants.FIXED_STEP, previewEvents, previewScratch)
+            ContraptionPhysics.stepForces(previewParts, editor.gravity, editor.airPressure, WorkshopConstants.FIXED_STEP)
+            ContraptionPhysics.stepBodiesAndCollisions(previewParts, WorkshopConstants.FIXED_STEP, previewEvents)
+            ConnectorGraph.solveRopesAndPulleys(previewParts, previewConns, WorkshopConstants.FIXED_STEP, previewEvents, previewScratch)
+            MechanismSystems.stepMechanisms(previewParts, previewConns, WorkshopConstants.FIXED_STEP, previewEvents, previewScratch)
+            previewEvents.clear()
+            if (tick % sampleStride == 0 && count < clampedMax) {
+                cachedTrajectoryX[count] = targetBall.x
+                cachedTrajectoryY[count] = targetBall.y
+                count++
+            }
+        }
+        cachedTrajectoryCount = count
+        return count
+    }
+
+    /**
      * Computes a 1.0-second dotted trajectory preview arc for the primary dynamic ball
      * in ASSISTED mode without mutating the live editor state.
      */
     fun computeAssistedTrajectoryArc(outPoints: MutableList<Pair<Float, Float>>, maxPoints: Int = 24) {
         outPoints.clear()
-        if (progress.settings.assistMode != AssistMode.ASSISTED) return
-        if (phase != GamePhase.EDITING && phase != GamePhase.SANDBOX_EDIT) return
-
-        val previewParts = editor.parts.map { it.copyBlueprint() }
-        val targetBall = previewParts.firstOrNull {
-            it.type == PartType.BASKETBALL || it.type == PartType.TENNIS_BALL || it.type == PartType.BOWLING_BALL || it.type == PartType.BALLOON
-        } ?: return
-
-        val previewConns = editor.connectors.map { it.copyBlueprint() }
-        val scratchEvents = ArrayList<SimEvent>(4)
-        val totalTicks = 60 // 1.0 second at 60 Hz
-        val sampleStride = (totalTicks / maxPoints).coerceAtLeast(1)
-
-        for (tick in 0 until totalTicks) {
-            ConnectorGraph.updateCircuitsAndTorque(previewParts, previewConns, WorkshopConstants.FIXED_STEP, scratchEvents)
-            ContraptionPhysics.stepForces(previewParts, editor.gravity, editor.airPressure, WorkshopConstants.FIXED_STEP)
-            ContraptionPhysics.stepBodiesAndCollisions(previewParts, WorkshopConstants.FIXED_STEP, scratchEvents)
-            ConnectorGraph.solveRopesAndPulleys(previewParts, previewConns, WorkshopConstants.FIXED_STEP, scratchEvents)
-            MechanismSystems.stepMechanisms(previewParts, previewConns, WorkshopConstants.FIXED_STEP, scratchEvents)
-            scratchEvents.clear()
-            if (tick % sampleStride == 0) {
-                outPoints.add(targetBall.x to targetBall.y)
-            }
+        val count = ensureAssistedTrajectoryArc(maxPoints)
+        for (i in 0 until count) {
+            outPoints.add(cachedTrajectoryX[i] to cachedTrajectoryY[i])
         }
     }
 }

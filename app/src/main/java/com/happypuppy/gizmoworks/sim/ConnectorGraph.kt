@@ -5,6 +5,17 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 /**
+ * Reusable per-engine scratch buffers so 60 Hz simulation ticks and rendering
+ * run with zero per-tick HashMap/HashSet/ArrayList/Pair allocations.
+ */
+class SimScratch {
+    val byId = HashMap<Int, PlacedPart>(64)
+    val wiredMotorIds = HashSet<Int>(16)
+    val polyX = FloatArray(16)
+    val polyY = FloatArray(16)
+}
+
+/**
  * Pure-Kotlin circuit, rotational torque, gear-meshing, and polyline rope/pulley solver.
  * Handles Stage 1 (Circuit & Torque Graph) and Stage 4 (Rope & Pulley Solver).
  */
@@ -15,8 +26,14 @@ object ConnectorGraph {
         connectors: List<ConnectorEdge>,
         dt: Float,
         events: MutableList<SimEvent>,
+        scratch: SimScratch? = null,
     ) {
-        val byId = HashMap<Int, PlacedPart>(parts.size * 2)
+        val byId = if (scratch != null) {
+            scratch.byId.clear()
+            scratch.byId
+        } else {
+            HashMap(parts.size * 2)
+        }
         for (p in parts) {
             byId[p.id] = p
         }
@@ -56,7 +73,12 @@ object ConnectorGraph {
         }
 
         // Determine which motors have explicit wire connections
-        val wiredMotorIds = HashSet<Int>()
+        val wiredMotorIds = if (scratch != null) {
+            scratch.wiredMotorIds.clear()
+            scratch.wiredMotorIds
+        } else {
+            HashSet()
+        }
         for (edge in connectors) {
             if (!edge.intact || edge.type != ConnectorType.WIRE) continue
             edge.activeSignal = false
@@ -210,6 +232,35 @@ object ConnectorGraph {
         }
     }
 
+    fun fillPolylineXY(
+        edge: ConnectorEdge,
+        byId: Map<Int, PlacedPart>,
+        outX: FloatArray,
+        outY: FloatArray,
+    ): Int {
+        val a = byId[edge.fromPartId] ?: return 0
+        val b = byId[edge.toPartId] ?: return 0
+        val maxPts = minOf(outX.size, outY.size)
+        if (maxPts < 2) return 0
+        var count = 0
+        outX[count] = a.socketWorldX(edge.fromSocket)
+        outY[count] = a.socketWorldY(edge.fromSocket)
+        count++
+        for (i in edge.pulleyIds.indices) {
+            if (count >= maxPts - 1) break
+            val pulley = byId[edge.pulleyIds[i]]
+            if (pulley != null && pulley.alive) {
+                outX[count] = pulley.x
+                outY[count] = pulley.y
+                count++
+            }
+        }
+        outX[count] = b.socketWorldX(edge.toSocket)
+        outY[count] = b.socketWorldY(edge.toSocket)
+        count++
+        return count
+    }
+
     fun polylinePoints(
         edge: ConnectorEdge,
         byId: Map<Int, PlacedPart>,
@@ -231,12 +282,15 @@ object ConnectorGraph {
     fun computePolylineLength(
         edge: ConnectorEdge,
         byId: Map<Int, PlacedPart>,
+        scratch: SimScratch? = null,
     ): Float {
-        val pts = polylinePoints(edge, byId)
-        if (pts.size < 2) return 0f
+        val px = scratch?.polyX ?: FloatArray(2 + edge.pulleyIds.size)
+        val py = scratch?.polyY ?: FloatArray(2 + edge.pulleyIds.size)
+        val count = fillPolylineXY(edge, byId, px, py)
+        if (count < 2) return 0f
         var sum = 0f
-        for (i in 0 until pts.size - 1) {
-            sum += hypot(pts[i + 1].first - pts[i].first, pts[i + 1].second - pts[i].second)
+        for (i in 0 until count - 1) {
+            sum += hypot(px[i + 1] - px[i], py[i + 1] - py[i])
         }
         return sum
     }
@@ -246,8 +300,16 @@ object ConnectorGraph {
         connectors: List<ConnectorEdge>,
         dt: Float,
         events: MutableList<SimEvent>,
+        scratch: SimScratch? = null,
     ) {
-        val byId = HashMap<Int, PlacedPart>(parts.size * 2)
+        val byId = if (scratch != null) {
+            scratch.byId.clear()
+            scratch.byId
+        } else {
+            HashMap(parts.size * 2)
+        }
+        val polyX = scratch?.polyX ?: FloatArray(16)
+        val polyY = scratch?.polyY ?: FloatArray(16)
         for (p in parts) {
             byId[p.id] = p
         }
@@ -262,16 +324,16 @@ object ConnectorGraph {
             }
 
             if (edge.restLength <= 1f) {
-                edge.restLength = computePolylineLength(edge, byId).coerceAtLeast(16f)
+                edge.restLength = computePolylineLength(edge, byId, scratch).coerceAtLeast(16f)
             }
 
             // 4 constraint iterations for taut polyline rope
             for (iter in 0 until 4) {
-                val pts = polylinePoints(edge, byId)
-                if (pts.size < 2) break
+                val count = fillPolylineXY(edge, byId, polyX, polyY)
+                if (count < 2) break
                 var totalLen = 0f
-                for (i in 0 until pts.size - 1) {
-                    totalLen += hypot(pts[i + 1].first - pts[i].first, pts[i + 1].second - pts[i].second)
+                for (i in 0 until count - 1) {
+                    totalLen += hypot(polyX[i + 1] - polyX[i], polyY[i + 1] - polyY[i])
                 }
                 val excess = totalLen - edge.restLength
                 if (excess <= 0.25f) break
@@ -289,29 +351,25 @@ object ConnectorGraph {
                 // Pull triggers on switches, boxing gloves, or seesaws when tension builds
                 if (!edge.tensionPullDelivered && excess >= 0.35f) {
                     edge.tensionPullDelivered = true
-                    deliverRopePull(a, b, pts[0], pts[1], events)
-                    deliverRopePull(b, a, pts[pts.size - 1], pts[pts.size - 2], events)
+                    deliverRopePull(a, b, polyX[0], polyY[0], polyX[1], polyY[1], events)
+                    deliverRopePull(b, a, polyX[count - 1], polyY[count - 1], polyX[count - 2], polyY[count - 2], events)
                 }
 
-                val invMassA = if (a.type.isDynamic) 1f / a.type.mass.coerceAtLeast(0.2f) else 0f
-                val invMassB = if (b.type.isDynamic) 1f / b.type.mass.coerceAtLeast(0.2f) else 0f
+                val invMassA = if (a.type.isDynamic && !a.inBasket) 1f / a.type.mass.coerceAtLeast(0.2f) else 0f
+                val invMassB = if (b.type.isDynamic && !b.inBasket) 1f / b.type.mass.coerceAtLeast(0.2f) else 0f
                 val invMassSum = invMassA + invMassB
                 if (invMassSum <= 0f) break
 
                 // Tangent at end A toward first intermediate point (or B)
-                val pA = pts[0]
-                val pANext = pts[1]
-                val dAx = pANext.first - pA.first
-                val dAy = pANext.second - pA.second
+                val dAx = polyX[1] - polyX[0]
+                val dAy = polyY[1] - polyY[0]
                 val lenA = hypot(dAx, dAy).coerceAtLeast(0.001f)
                 val nAx = dAx / lenA
                 val nAy = dAy / lenA
 
                 // Tangent at end B toward previous point (or A)
-                val pB = pts[pts.size - 1]
-                val pBPrev = pts[pts.size - 2]
-                val dBx = pBPrev.first - pB.first
-                val dBy = pBPrev.second - pB.second
+                val dBx = polyX[count - 2] - polyX[count - 1]
+                val dBy = polyY[count - 2] - polyY[count - 1]
                 val lenB = hypot(dBx, dBy).coerceAtLeast(0.001f)
                 val nBx = dBx / lenB
                 val nBy = dBy / lenB
@@ -348,8 +406,10 @@ object ConnectorGraph {
     private fun deliverRopePull(
         target: PlacedPart,
         puller: PlacedPart,
-        targetPt: Pair<Float, Float>,
-        nextPt: Pair<Float, Float>,
+        targetX: Float,
+        targetY: Float,
+        nextX: Float,
+        nextY: Float,
         events: MutableList<SimEvent>,
     ) {
         if (!puller.alive || puller.popped || puller.shattered) return
@@ -370,8 +430,8 @@ object ConnectorGraph {
                 }
             }
             PartType.SEESAW -> {
-                val dy = nextPt.second - targetPt.second
-                val armSign = if (targetPt.first < target.x) -1f else 1f
+                val dy = nextY - targetY
+                val armSign = if (targetX < target.x) -1f else 1f
                 if (abs(dy) > 2f) {
                     target.angVel += armSign * (if (dy > 0f) 80f else -80f)
                 }

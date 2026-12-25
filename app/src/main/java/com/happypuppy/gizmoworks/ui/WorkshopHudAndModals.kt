@@ -26,6 +26,7 @@ data class AppBuildInfo(
     val versionCode: Long = 1L,
     val systemReducedMotion: Boolean = false,
     val systemReducedMotionProvider: () -> Boolean = { systemReducedMotion },
+    val readSafeInsetsPx: (IntArray) -> Unit = {},
 )
 
 enum class ActiveSheet {
@@ -67,6 +68,7 @@ class WorkshopHudAndModals(
 
     private var worldW: Float = WorkshopConstants.VIRTUAL_W
     private var worldH: Float = WorkshopConstants.VIRTUAL_H
+    private var safeInsets: SafeInsets = SafeInsets.ZERO
     private var animTime: Float = 0f
 
     // --- Pressed UI touch feedback (primitive fields, zero allocations) ---
@@ -75,7 +77,7 @@ class WorkshopHudAndModals(
     private var pressedUiY: Float = 0f
 
     // --- Reusable HitRects (zero per-frame allocations) ---
-    // Top HUD
+    // Top HUD (visual 64x48u rects; hit-testing expands downward to 64x64u via containsHudHit)
     private val hudUndo = HitRect()
     private val hudRedo = HitRect()
     private val hudGrid = HitRect()
@@ -90,13 +92,15 @@ class WorkshopHudAndModals(
     private val hintBannerStage2 = HitRect()
     private val hintBannerClose = HitRect()
 
-    // Parts Dock
+    // Parts Dock (zero-allocation cached entries)
     private val dockPrevPage = HitRect()
     private val dockNextPage = HitRect()
     private val dockTiles = Array(12) { HitRect() }
     private val dockTileTypes = Array<PartType?>(12) { null }
+    private val dockTileCounts = IntArray(12)
+    private var dockTileCount: Int = 0
 
-    // Contextual Selection Bar (packed dynamically for selected part, >= 48x48u buttons, >= 8u gaps)
+    // Contextual Selection Bar (packed dynamically for selected part, >= 64x64u buttons, >= 6u gaps)
     private val selBarRect = HitRect()
     private val selRotLeft = HitRect()
     private val selRotRight = HitRect()
@@ -140,7 +144,7 @@ class WorkshopHudAndModals(
     private val slotSaveBtns = Array(6) { HitRect() }
     private val slotLoadBtns = Array(6) { HitRect() }
 
-    // Reusable scratch geometry & tooltip/hint caches (zero per-frame allocations)
+    // Reusable scratch geometry & cached strings (zero per-frame allocations)
     private val tooltipRect = HitRect()
     private val wiringPillRect = HitRect()
     private val settingsPillRect = HitRect()
@@ -148,19 +152,32 @@ class WorkshopHudAndModals(
     private var cachedHintSource: String? = null
     private var cachedHintLine1: String = ""
     private var cachedHintLine2: String? = null
+    private var cachedHintMaxW: Float = -1f
+    private val versionLabel: String = "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE"
+    private var cachedTotalStars: Int = -1
+    private var cachedTitleStarsLabel: String = ""
+    private var cachedChapterStarsLabel: String = ""
+    private var cachedSolvedTimeTenths: Int = -1
+    private var cachedSolvedParts: Int = -1
+    private var cachedSolvedStatsLabel: String = ""
+    private val cachedSlotLabels = Array(6) { i -> "Slot ${i + 1} (Empty)" }
+    private val cachedSlotParts = IntArray(6) { -1 }
+    private val cachedSlotNames = Array<String?>(6) { null }
 
-    // Cached layout specs refreshed only when worldW/worldH change (zero per-frame allocations)
-    private var titleLayout = WorkshopModalLayouts.title(worldW, worldH)
-    private var chapterLayout = WorkshopModalLayouts.chapterSelect(worldW, worldH)
-    private var pauseCampaignLayout = WorkshopModalLayouts.pause(false, worldW, worldH)
-    private var pauseSandboxLayout = WorkshopModalLayouts.pause(true, worldW, worldH)
-    private var solvedLayout = WorkshopModalLayouts.solved(worldW, worldH)
-    private var howToLayout = WorkshopModalLayouts.howTo(worldW, worldH)
-    private var settingsLayout = WorkshopModalLayouts.settings(worldW, worldH)
-    private var resetConfirmLayout = WorkshopModalLayouts.resetConfirm(worldW, worldH)
-    private var aboutLayout = WorkshopModalLayouts.about(worldW, worldH)
-    private var sandboxEnvLayout = WorkshopModalLayouts.sandboxEnv(worldW, worldH)
-    private var sandboxSlotsLayout = WorkshopModalLayouts.sandboxSlots(worldW, worldH)
+    // Cached layout specs refreshed only when worldW/worldH/safeInsets change (zero per-frame allocations)
+    private var chromeLayout = WorkshopModalLayouts.workshopChrome(worldW, worldH, safeInsets)
+    private var introSplashLayout = WorkshopModalLayouts.introSplash(worldW, worldH)
+    private var titleLayout = WorkshopModalLayouts.title(worldW, worldH, safeInsets)
+    private var chapterLayout = WorkshopModalLayouts.chapterSelect(worldW, worldH, safeInsets)
+    private var pauseCampaignLayout = WorkshopModalLayouts.pause(false, worldW, worldH, safeInsets)
+    private var pauseSandboxLayout = WorkshopModalLayouts.pause(true, worldW, worldH, safeInsets)
+    private var solvedLayout = WorkshopModalLayouts.solved(worldW, worldH, safeInsets)
+    private var howToLayout = WorkshopModalLayouts.howTo(worldW, worldH, safeInsets)
+    private var settingsLayout = WorkshopModalLayouts.settings(worldW, worldH, safeInsets)
+    private var resetConfirmLayout = WorkshopModalLayouts.resetConfirm(worldW, worldH, safeInsets)
+    private var aboutLayout = WorkshopModalLayouts.about(worldW, worldH, safeInsets)
+    private var sandboxEnvLayout = WorkshopModalLayouts.sandboxEnv(worldW, worldH, safeInsets)
+    private var sandboxSlotsLayout = WorkshopModalLayouts.sandboxSlots(worldW, worldH, safeInsets)
 
     fun setPressedUiPoint(ux: Float?, uy: Float?) {
         if (ux != null && uy != null) {
@@ -175,22 +192,59 @@ class WorkshopHudAndModals(
     private fun isPressed(rect: HitRect): Boolean =
         hasPressedUi && rect.contains(pressedUiX, pressedUiY)
 
-    fun updateLayout(w: Float, h: Float) {
-        val changed = w != worldW || h != worldH
+    private fun containsHudHit(rect: HitRect, ux: Float, uy: Float): Boolean =
+        rect.w > 0f && rect.h > 0f &&
+            ux >= rect.x && ux <= rect.x + rect.w &&
+            uy >= chromeLayout.topHudHitBottom && uy <= chromeLayout.topHudHitBottom + chromeLayout.topHudHitH
+
+    private fun isHudPressed(rect: HitRect): Boolean =
+        hasPressedUi && containsHudHit(rect, pressedUiX, pressedUiY)
+
+    fun dockLeftEdge(): Float = chromeLayout.dockExpandedX - 4f
+
+    fun playfieldFitCameraX(viewportWorldW: Float): Float {
+        if (viewportWorldW <= WorkshopConstants.VIRTUAL_W + 2f &&
+            safeInsets.left == 0f &&
+            safeInsets.right == 0f
+        ) {
+            return viewportWorldW * 0.5f
+        }
+        val playfieldCenterX = (WorkshopConstants.PLAYFIELD_LEFT + WorkshopConstants.PLAYFIELD_RIGHT) * 0.5f
+        val availCenterX = (safeInsets.left + chromeLayout.dockExpandedX) * 0.5f
+        return playfieldCenterX + viewportWorldW * 0.5f - availCenterX
+    }
+
+    fun playfieldFitCameraY(viewportWorldH: Float): Float {
+        if (viewportWorldH <= WorkshopConstants.VIRTUAL_H + 2f &&
+            safeInsets.top == 0f &&
+            safeInsets.bottom == 0f
+        ) {
+            return viewportWorldH * 0.5f
+        }
+        val playfieldCenterY = (WorkshopConstants.PLAYFIELD_BOTTOM + WorkshopConstants.PLAYFIELD_TOP) * 0.5f
+        val availCenterY = (safeInsets.bottom + chromeLayout.topHudY) * 0.5f
+        return playfieldCenterY + viewportWorldH * 0.5f - availCenterY
+    }
+
+    fun updateLayout(w: Float, h: Float, insets: SafeInsets = safeInsets) {
+        val changed = w != worldW || h != worldH || insets != safeInsets
         worldW = w
         worldH = h
+        safeInsets = insets
         if (changed) {
-            titleLayout = WorkshopModalLayouts.title(w, h)
-            chapterLayout = WorkshopModalLayouts.chapterSelect(w, h)
-            pauseCampaignLayout = WorkshopModalLayouts.pause(false, w, h)
-            pauseSandboxLayout = WorkshopModalLayouts.pause(true, w, h)
-            solvedLayout = WorkshopModalLayouts.solved(w, h)
-            howToLayout = WorkshopModalLayouts.howTo(w, h)
-            settingsLayout = WorkshopModalLayouts.settings(w, h)
-            resetConfirmLayout = WorkshopModalLayouts.resetConfirm(w, h)
-            aboutLayout = WorkshopModalLayouts.about(w, h)
-            sandboxEnvLayout = WorkshopModalLayouts.sandboxEnv(w, h)
-            sandboxSlotsLayout = WorkshopModalLayouts.sandboxSlots(w, h)
+            chromeLayout = WorkshopModalLayouts.workshopChrome(w, h, insets)
+            introSplashLayout = WorkshopModalLayouts.introSplash(w, h)
+            titleLayout = WorkshopModalLayouts.title(w, h, insets)
+            chapterLayout = WorkshopModalLayouts.chapterSelect(w, h, insets)
+            pauseCampaignLayout = WorkshopModalLayouts.pause(false, w, h, insets)
+            pauseSandboxLayout = WorkshopModalLayouts.pause(true, w, h, insets)
+            solvedLayout = WorkshopModalLayouts.solved(w, h, insets)
+            howToLayout = WorkshopModalLayouts.howTo(w, h, insets)
+            settingsLayout = WorkshopModalLayouts.settings(w, h, insets)
+            resetConfirmLayout = WorkshopModalLayouts.resetConfirm(w, h, insets)
+            aboutLayout = WorkshopModalLayouts.about(w, h, insets)
+            sandboxEnvLayout = WorkshopModalLayouts.sandboxEnv(w, h, insets)
+            sandboxSlotsLayout = WorkshopModalLayouts.sandboxSlots(w, h, insets)
         }
         layoutTopHud()
         layoutPartsDock()
@@ -215,42 +269,43 @@ class WorkshopHudAndModals(
             engine.phase == GamePhase.PUZZLE_SOLVED
 
     private fun layoutTopHud() {
-        val y = WorkshopConstants.TOP_HUD_Y + 2f
-        val sz = WorkshopUiControls.TOP_HUD_BTN_SIZE
+        val y = chromeLayout.topHudY + 2f
+        val bw = WorkshopUiControls.TOP_HUD_BTN_SIZE
+        val bh = WorkshopUiControls.TOP_HUD_BTN_VISUAL_H
         val playW = WorkshopUiControls.TOP_HUD_PLAY_W
         val gap = WorkshopUiControls.TOP_HUD_GAP
-        val rightEdge = worldW - WorkshopUiControls.TOP_HUD_RIGHT_MARGIN
+        val rightEdge = chromeLayout.topHudRightEdge
 
-        hudPause.set(rightEdge - sz, y, sz, sz)
-        hudPlayStop.set(hudPause.x - gap - playW, y, playW, sz)
-        hudSpeed.set(hudPlayStop.x - gap - sz, y, sz, sz)
-        hudHintOrEnv.set(hudSpeed.x - gap - sz, y, sz, sz)
-        hudSlots.set(hudHintOrEnv.x - gap - sz, y, sz, sz)
+        hudPause.set(rightEdge - bw, y, bw, bh)
+        hudPlayStop.set(hudPause.x - gap - playW, y, playW, bh)
+        hudSpeed.set(hudPlayStop.x - gap - bw, y, bw, bh)
+        hudHintOrEnv.set(hudSpeed.x - gap - bw, y, bw, bh)
+        hudSlots.set(hudHintOrEnv.x - gap - bw, y, bw, bh)
         val leftOfAction = if (engine.isSandboxMode()) hudSlots.x else hudHintOrEnv.x
-        hudGrid.set(leftOfAction - gap - sz, y, sz, sz)
-        hudRedo.set(hudGrid.x - gap - sz, y, sz, sz)
-        hudUndo.set(hudRedo.x - gap - sz, y, sz, sz)
-        hudFit.set(hudUndo.x - gap - sz, y, sz, sz)
+        hudGrid.set(leftOfAction - gap - bw, y, bw, bh)
+        hudRedo.set(hudGrid.x - gap - bw, y, bw, bh)
+        hudUndo.set(hudRedo.x - gap - bw, y, bw, bh)
+        hudFit.set(hudUndo.x - gap - bw, y, bw, bh)
 
-        // Compact icon buttons inside the 712u Hint Banner (x=24..736)
-        hintBannerClose.set(WorkshopModalLayouts.hintBannerCloseRect)
-        hintBannerStage2.set(WorkshopModalLayouts.hintBannerStage2Rect)
+        hintBannerClose.set(chromeLayout.hintBannerCloseRect)
+        hintBannerStage2.set(chromeLayout.hintBannerStage2Rect)
     }
 
     private fun layoutPartsDock() {
         for (i in 0 until 12) {
-            WorkshopModalLayouts.dockTileRect(i, dockTiles[i])
+            chromeLayout.dockTileRect(i, dockTiles[i])
         }
-        WorkshopModalLayouts.dockPrevPageRect(dockPrevPage)
-        WorkshopModalLayouts.dockNextPageRect(dockNextPage)
+        chromeLayout.dockPrevPageRect(dockPrevPage)
+        chromeLayout.dockNextPageRect(dockNextPage)
     }
 
     private fun layoutSelectionBar(sel: PlacedPart?) {
-        val y = 20f
-        val sz = 48f
-        val gap = 8f
+        val y = chromeLayout.selectionBarY
+        val sz = chromeLayout.selectionBarBtnSize
+        val gap = chromeLayout.selectionBarGap
         val pad = 6f
-        var x = 20f
+        val startX = chromeLayout.selectionBarStartX
+        var x = startX
 
         val valid = sel != null && !sel.locked
         val showRot = valid && sel.type.rotatable
@@ -283,66 +338,68 @@ class WorkshopHudAndModals(
         }
         selDelete.set(x, y, sz, sz); x += sz
 
-        selBarRect.set(20f - pad, y - pad, (x - 20f) + pad * 2f, sz + pad * 2f)
+        selBarRect.set(startX - pad, y - pad, (x - startX) + pad * 2f, sz + pad * 2f)
     }
 
     fun handleTopHudOrSelectionTap(ux: Float, uy: Float, onFitCamera: () -> Unit): Boolean {
         layoutTopHud()
-        if (uy >= WorkshopConstants.TOP_HUD_Y) {
-            if (hudPause.contains(ux, uy)) {
+        if (uy >= chromeLayout.topHudHitBottom) {
+            if (containsHudHit(hudPause, ux, uy)) {
                 onUiClick()
                 hasPressedUi = false
                 engine.pauseGame()
                 return true
             }
-            if (hudPlayStop.contains(ux, uy)) {
+            if (containsHudHit(hudPlayStop, ux, uy)) {
                 engine.togglePlayStop()
                 return true
             }
-            if (hudSpeed.contains(ux, uy)) {
+            if (containsHudHit(hudSpeed, ux, uy)) {
                 onUiClick()
                 engine.fastForward = !engine.fastForward
                 return true
             }
-            if (isZoomed && hudFit.contains(ux, uy)) {
+            if (isZoomed && containsHudHit(hudFit, ux, uy)) {
                 onUiClick()
                 onFitCamera()
                 return true
             }
             if (engine.isSandboxMode()) {
-                if (hudHintOrEnv.contains(ux, uy)) {
+                if (containsHudHit(hudHintOrEnv, ux, uy)) {
                     onUiClick()
                     hasPressedUi = false
                     activeSheet = ActiveSheet.SANDBOX_ENV
                     return true
                 }
-                if (hudSlots.contains(ux, uy)) {
+                if (containsHudHit(hudSlots, ux, uy)) {
                     onUiClick()
                     hasPressedUi = false
                     activeSheet = ActiveSheet.SANDBOX_SLOTS
                     return true
                 }
-            } else if (!engine.isSimulatingOrSolved() && hudHintOrEnv.contains(ux, uy)) {
+            } else if (!engine.isSimulatingOrSolved() && containsHudHit(hudHintOrEnv, ux, uy)) {
                 onUiClick()
                 engine.advanceHint()
                 return true
             }
             if (!engine.isSimulatingOrSolved()) {
-                if (hudGrid.contains(ux, uy)) {
+                if (containsHudHit(hudGrid, ux, uy)) {
                     onUiClick()
                     engine.editor.snapGridEnabled = !engine.editor.snapGridEnabled
                     return true
                 }
-                if (hudUndo.contains(ux, uy)) {
+                if (containsHudHit(hudUndo, ux, uy)) {
                     if (engine.editor.undo()) onUiClick()
                     return true
                 }
-                if (hudRedo.contains(ux, uy)) {
+                if (containsHudHit(hudRedo, ux, uy)) {
                     if (engine.editor.redo()) onUiClick()
                     return true
                 }
             }
-            return true
+            if (uy >= chromeLayout.topHudY) {
+                return true
+            }
         }
 
         // Stage 1/2 Hint banner controls
@@ -355,10 +412,7 @@ class WorkshopHudAndModals(
             if (hintBannerClose.contains(ux, uy)) {
                 onUiClick()
                 hasPressedUi = false
-                if (engine.hintStage == 2) engine.advanceHint() else {
-                    engine.advanceHint()
-                    engine.advanceHint()
-                }
+                engine.dismissHint()
                 return true
             }
         }
@@ -434,22 +488,18 @@ class WorkshopHudAndModals(
     }
 
     fun hitTestPartsDock(ux: Float, uy: Float): PartType? {
-        if (dockCollapsed || ux < WorkshopConstants.DOCK_EXPANDED_X) return null
-        val entries = currentDockEntries()
-        for (i in entries.indices) {
+        if (dockCollapsed || ux < chromeLayout.dockExpandedX) return null
+        refreshDockEntries()
+        for (i in 0 until dockTileCount) {
             if (i < dockTiles.size && dockTiles[i].contains(ux, uy)) {
-                return entries[i].first
+                return dockTileTypes[i]
             }
         }
         return null
     }
 
-    private fun currentDockEntries(): List<Pair<PartType, Int>> {
-        val all = engine.editor.availableBinEntries()
-        if (!engine.isSandboxMode()) return all.take(12)
-        val perPage = 10
-        val start = (sandboxBinPage * perPage).coerceIn(0, (all.size - 1).coerceAtLeast(0))
-        return all.subList(start, (start + perPage).coerceAtMost(all.size))
+    private fun refreshDockEntries() {
+        dockTileCount = engine.editor.fillDockEntries(dockTileTypes, dockTileCounts, sandboxBinPage)
     }
 
     fun handleTap(ux: Float, uy: Float) {
@@ -637,8 +687,10 @@ class WorkshopHudAndModals(
                         onSaveSettings(s.copy(snapGridDefault = nextGrid))
                     }
                     setRows[5].contains(ux, uy) -> {
-                        onUiClick()
-                        onSaveSettings(s.copy(reducedMotion = !s.reducedMotion))
+                        if (!buildInfo.systemReducedMotionProvider()) {
+                            onUiClick()
+                            onSaveSettings(s.copy(reducedMotion = !s.reducedMotion))
+                        }
                     }
                     setRows[6].contains(ux, uy) -> {
                         onUiClick()
@@ -764,6 +816,9 @@ class WorkshopHudAndModals(
         layoutSelectionBar(engine.editor.selectedPart())
 
         if (engine.phase == GamePhase.INTRO) {
+            if (splash.isRevealingUnderlying) {
+                renderTitleScreen(batch, shapes, progress)
+            }
             renderIntroSplash(batch, shapes, splash)
             return
         }
@@ -793,6 +848,7 @@ class WorkshopHudAndModals(
     }
 
     private fun renderIntroSplash(batch: SpriteBatch, shapes: ShapeRenderer, splash: StartupSplashController) {
+        val spec = introSplashLayout
         val bgAlpha = splash.backdropAlpha
         val fgAlpha = splash.contentAlpha
         GameUiPrimitives.enableAlphaBlend()
@@ -801,13 +857,10 @@ class WorkshopHudAndModals(
         shapes.color = tmpColor
         shapes.rect(0f, 0f, worldW, worldH)
         if (fgAlpha > 0.02f) {
-            val barW = 220f
-            val barX = (worldW - barW) * 0.5f
-            val barY = 92f
             tmpColor.set(GameUiPalette.BORDER_SUBTLE.r, GameUiPalette.BORDER_SUBTLE.g, GameUiPalette.BORDER_SUBTLE.b, fgAlpha)
-            GameUiPrimitives.drawRoundedRectFilled(shapes, barX, barY, barW, 8f, 4f, tmpColor)
+            GameUiPrimitives.drawRoundedRectFilled(shapes, spec.barX, spec.barY, spec.barW, 8f, 4f, tmpColor)
             tmpColor.set(GameUiPalette.ACCENT_PRIMARY.r, GameUiPalette.ACCENT_PRIMARY.g, GameUiPalette.ACCENT_PRIMARY.b, fgAlpha)
-            GameUiPrimitives.drawRoundedRectFilled(shapes, barX, barY, barW * splash.progress, 8f, 4f, tmpColor)
+            GameUiPrimitives.drawRoundedRectFilled(shapes, spec.barX, spec.barY, spec.barW * splash.progress, 8f, 4f, tmpColor)
         }
         shapes.end()
 
@@ -818,16 +871,16 @@ class WorkshopHudAndModals(
             val s = splash.contentScale
             val lw = 156f * s
             val lh = lw * (logo.height.toFloat() / logo.width.toFloat())
-            batch.draw(logo, (worldW - lw) * 0.5f, worldH * 0.54f - lh * 0.3f, lw, lh)
+            batch.draw(logo, spec.cx - lw * 0.5f, spec.logoAnchorY - lh * 0.3f, lw, lh)
             batch.setColor(1f, 1f, 1f, 1f)
 
-            val cx = worldW * 0.5f
+            val cx = spec.cx
             tmpColor.set(GameUiPalette.TEXT_SECONDARY.r, GameUiPalette.TEXT_SECONDARY.g, GameUiPalette.TEXT_SECONDARY.b, fgAlpha)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HAPPY PUPPY APPS PRESENTS", cx, 212f, WorkshopTypography.SUBTITLE, tmpColor)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "HAPPY PUPPY APPS PRESENTS", cx, spec.presentsY, WorkshopTypography.SUBTITLE, tmpColor)
             tmpColor.set(GameUiPalette.ACCENT_WARN.r, GameUiPalette.ACCENT_WARN.g, GameUiPalette.ACCENT_WARN.b, fgAlpha)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, 166f, WorkshopTypography.HERO_TITLE, tmpColor)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, spec.titleY, WorkshopTypography.HERO_TITLE, tmpColor)
             tmpColor.set(GameUiPalette.TEXT_SECONDARY.r, GameUiPalette.TEXT_SECONDARY.g, GameUiPalette.TEXT_SECONDARY.b, fgAlpha * 0.85f)
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "TAP TO SKIP", cx, 64f, WorkshopTypography.PILL_LABEL, tmpColor)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "TAP TO SKIP", cx, spec.skipY, WorkshopTypography.PILL_LABEL, tmpColor)
             batch.end()
         }
     }
@@ -841,19 +894,19 @@ class WorkshopHudAndModals(
         val label: String
         var above = false
         when {
-            !isSim && isPressed(hudUndo) -> { anchor = hudUndo; label = WorkshopUiControls.UNDO.contentDescription }
-            !isSim && isPressed(hudRedo) -> { anchor = hudRedo; label = WorkshopUiControls.REDO.contentDescription }
-            !isSim && isPressed(hudGrid) -> { anchor = hudGrid; label = WorkshopUiControls.GRID.contentDescription }
-            isZoomed && isPressed(hudFit) -> { anchor = hudFit; label = WorkshopUiControls.FIT.contentDescription }
-            engine.isSandboxMode() && isPressed(hudSlots) -> { anchor = hudSlots; label = WorkshopUiControls.SLOTS.contentDescription }
-            engine.isSandboxMode() && isPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.ENV.contentDescription }
-            !engine.isSandboxMode() && !isSim && isPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.HINT.contentDescription }
-            isPressed(hudSpeed) -> { anchor = hudSpeed; label = WorkshopUiControls.SPEED.contentDescription }
-            isPressed(hudPlayStop) -> {
+            !isSim && isHudPressed(hudUndo) -> { anchor = hudUndo; label = WorkshopUiControls.UNDO.contentDescription }
+            !isSim && isHudPressed(hudRedo) -> { anchor = hudRedo; label = WorkshopUiControls.REDO.contentDescription }
+            !isSim && isHudPressed(hudGrid) -> { anchor = hudGrid; label = WorkshopUiControls.GRID.contentDescription }
+            isZoomed && isHudPressed(hudFit) -> { anchor = hudFit; label = WorkshopUiControls.FIT.contentDescription }
+            engine.isSandboxMode() && isHudPressed(hudSlots) -> { anchor = hudSlots; label = WorkshopUiControls.SLOTS.contentDescription }
+            engine.isSandboxMode() && isHudPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.ENV.contentDescription }
+            !engine.isSandboxMode() && !isSim && isHudPressed(hudHintOrEnv) -> { anchor = hudHintOrEnv; label = WorkshopUiControls.HINT.contentDescription }
+            isHudPressed(hudSpeed) -> { anchor = hudSpeed; label = WorkshopUiControls.SPEED.contentDescription }
+            isHudPressed(hudPlayStop) -> {
                 anchor = hudPlayStop
                 label = if (isSim) WorkshopUiControls.STOP_SIM.contentDescription else WorkshopUiControls.PLAY_STOP.contentDescription
             }
-            isPressed(hudPause) -> { anchor = hudPause; label = WorkshopUiControls.PAUSE.contentDescription }
+            isHudPressed(hudPause) -> { anchor = hudPause; label = WorkshopUiControls.PAUSE.contentDescription }
             !isSim && engine.hintStage >= 1 && engine.currentPuzzle != null && isPressed(hintBannerStage2) -> {
                 anchor = hintBannerStage2; label = WorkshopUiControls.BLUEPRINT.contentDescription
             }
@@ -908,10 +961,12 @@ class WorkshopHudAndModals(
     }
 
     private fun updateCachedHintLines(clue: String) {
-        if (cachedHintSource == clue) return
+        val maxW = chromeLayout.hintTextMaxW
+        if (cachedHintSource == clue && cachedHintMaxW == maxW) return
         cachedHintSource = clue
+        cachedHintMaxW = maxW
         sprites.font.data.setScale(WorkshopTypography.BODY_COMPACT)
-        val wrapped = WorkshopTypography.wrapTwoLines(clue, WorkshopModalLayouts.HINT_TEXT_MAX_W) { candidate ->
+        val wrapped = WorkshopTypography.wrapTwoLines(clue, maxW) { candidate ->
             layout.setText(sprites.font, candidate)
             layout.width
         }
@@ -919,84 +974,104 @@ class WorkshopHudAndModals(
         cachedHintLine2 = wrapped.second
     }
 
+    private fun ensureStarLabelsCached(totalStars: Int) {
+        if (cachedTotalStars == totalStars) return
+        cachedTotalStars = totalStars
+        cachedTitleStarsLabel = "16-BIT CONTRAPTION WORKSHOP  |  $totalStars / 90"
+        cachedChapterStarsLabel = "CAMPAIGN CHAPTERS  |  $totalStars / 90"
+    }
+
+    private fun ensureSolvedStatsCached(timeSec: Float, partsUsed: Int) {
+        val tenths = (timeSec * 10f + 0.5f).toInt()
+        if (cachedSolvedTimeTenths == tenths && cachedSolvedParts == partsUsed) return
+        cachedSolvedTimeTenths = tenths
+        cachedSolvedParts = partsUsed
+        cachedSolvedStatsLabel = String.format(java.util.Locale.US, "TIME: %.1fS  |  PARTS: %d", timeSec, partsUsed)
+    }
+
     private fun renderWorkshopHud(batch: SpriteBatch, shapes: ShapeRenderer) {
         val isSim = engine.isSimulatingOrSolved()
         val puzzle = engine.currentPuzzle
         val sel = if (!isSim) engine.editor.selectedPart() else null
         layoutSelectionBar(sel)
+        if (!isSim && !dockCollapsed) {
+            refreshDockEntries()
+        }
 
         val tooltipLabel = resolveWorkshopTooltip(isSim, sel)
         val canUndo = engine.editor.canUndo()
         val canRedo = engine.editor.canRedo()
+        val topHudY = chromeLayout.topHudY
+        val topHudH = chromeLayout.topHudH
 
         GameUiPrimitives.enableAlphaBlend()
         shapes.begin(ShapeRenderer.ShapeType.Filled)
-        // Top HUD Bar
+        // Top HUD Bar (full-bleed width, anchored to top safe edge)
         shapes.color = GameUiPalette.SURFACE_HUD
-        shapes.rect(0f, WorkshopConstants.TOP_HUD_Y, worldW, WorkshopConstants.TOP_HUD_H)
+        shapes.rect(0f, topHudY, worldW, worldH - topHudY)
         shapes.color = GameUiPalette.BORDER_SUBTLE
-        shapes.rect(0f, WorkshopConstants.TOP_HUD_Y, worldW, 2f)
+        shapes.rect(0f, topHudY, worldW, 2f)
 
         // Top HUD 16-bit icon buttons
         if (!isSim) {
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudUndo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
-                pressed = canUndo && isPressed(hudUndo), disabled = !canUndo,
+                pressed = canUndo && isHudPressed(hudUndo), disabled = !canUndo,
             )
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudRedo, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
-                pressed = canRedo && isPressed(hudRedo), disabled = !canRedo,
+                pressed = canRedo && isHudPressed(hudRedo), disabled = !canRedo,
             )
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudGrid,
                 if (engine.editor.snapGridEnabled) GameUiPalette.ACCENT_PRIMARY else GameUiPalette.SURFACE_ELEVATED,
                 if (engine.editor.snapGridEnabled) null else GameUiPalette.BORDER_SUBTLE,
-                pressed = isPressed(hudGrid),
+                pressed = isHudPressed(hudGrid),
             )
         }
         if (isZoomed) {
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudFit, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_PRIMARY,
-                pressed = isPressed(hudFit),
+                pressed = isHudPressed(hudFit),
             )
         }
         if (engine.isSandboxMode()) {
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudSlots, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
-                pressed = isPressed(hudSlots),
+                pressed = isHudPressed(hudSlots),
             )
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudHintOrEnv, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.ACCENT_WARN,
-                pressed = isPressed(hudHintOrEnv),
+                pressed = isHudPressed(hudHintOrEnv),
             )
         } else if (!isSim) {
             GameUiPrimitives.drawButtonFilled(
                 shapes, hudHintOrEnv,
                 if (engine.hintStage > 0) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED,
                 if (engine.hintStage > 0) null else GameUiPalette.BORDER_SUBTLE,
-                pressed = isPressed(hudHintOrEnv),
+                pressed = isHudPressed(hudHintOrEnv),
             )
         }
         GameUiPrimitives.drawButtonFilled(
             shapes, hudSpeed,
             if (engine.fastForward) GameUiPalette.ACCENT_WARN else GameUiPalette.SURFACE_ELEVATED,
             if (engine.fastForward) null else GameUiPalette.BORDER_SUBTLE,
-            pressed = isPressed(hudSpeed),
+            pressed = isHudPressed(hudSpeed),
         )
         GameUiPrimitives.drawButtonFilled(
             shapes, hudPlayStop,
             if (isSim) GameUiPalette.ACCENT_DANGER else GameUiPalette.ACCENT_SUCCESS,
             null,
-            pressed = isPressed(hudPlayStop),
+            pressed = isHudPressed(hudPlayStop),
         )
         GameUiPrimitives.drawButtonFilled(
             shapes, hudPause, GameUiPalette.SURFACE_ELEVATED, GameUiPalette.BORDER_SUBTLE,
-            pressed = isPressed(hudPause),
+            pressed = isHudPressed(hudPause),
         )
 
         // Stage 1/2 Hint banner
         if (!isSim && engine.hintStage >= 1 && puzzle != null) {
-            val hb = WorkshopModalLayouts.hintBannerRect
+            val hb = chromeLayout.hintBannerRect
             GameUiPrimitives.drawRoundedRectFilled(shapes, hb.x, hb.y, hb.w, hb.h, 10f, GameUiPalette.SURFACE_HUD)
             GameUiPrimitives.drawButtonFilled(
                 shapes, hintBannerStage2,
@@ -1022,14 +1097,19 @@ class WorkshopHudAndModals(
         } else {
             null
         }
+        val wiringCy = if (!isSim && engine.hintStage >= 1 && puzzle != null) {
+            chromeLayout.hintBannerRect.y - 22f
+        } else {
+            chromeLayout.wiringPromptCy
+        }
         if (wiringLabel != null) {
             sprites.font.data.setScale(WorkshopTypography.PILL_LABEL)
             layout.setText(sprites.font, wiringLabel)
             val wpW = layout.width + WorkshopModalLayouts.WIRING_PILL_PAD_X
             val wpH = WorkshopModalLayouts.WIRING_PILL_H
             wiringPillRect.set(
-                WorkshopModalLayouts.WIRING_PROMPT_CX - wpW * 0.5f,
-                WorkshopModalLayouts.WIRING_PROMPT_CY - wpH * 0.5f,
+                chromeLayout.wiringPromptCx - wpW * 0.5f,
+                wiringCy - wpH * 0.5f,
                 wpW,
                 wpH,
             )
@@ -1043,32 +1123,28 @@ class WorkshopHudAndModals(
             )
         }
 
-        // Right Parts Dock
+        // Right Parts Dock (consistently anchored to right safe edge whether expanded or collapsed)
         if (!isSim) {
             if (dockCollapsed) {
+                val dc = chromeLayout.dockCollapsedPanel
                 GameUiPrimitives.drawRoundedRectFilled(
                     shapes,
-                    worldW - WorkshopConstants.DOCK_COLLAPSED_W,
-                    WorkshopConstants.PLAYFIELD_BOTTOM,
-                    WorkshopConstants.DOCK_COLLAPSED_W,
-                    WorkshopConstants.PLAYFIELD_H,
+                    dc.x, dc.y, dc.w, dc.h,
                     10f,
                     GameUiPalette.SURFACE_HUD,
                 )
             } else {
+                val dp = chromeLayout.dockPanel
                 GameUiPrimitives.drawRoundedRectFilled(
                     shapes,
-                    WorkshopConstants.DOCK_EXPANDED_X,
-                    WorkshopConstants.PLAYFIELD_BOTTOM,
-                    WorkshopConstants.DOCK_EXPANDED_W,
-                    WorkshopConstants.PLAYFIELD_H,
+                    dp.x, dp.y, dp.w, dp.h,
                     12f,
                     GameUiPalette.SURFACE_HUD,
                 )
-                val entries = currentDockEntries()
-                for (i in entries.indices) {
+                for (i in 0 until dockTileCount) {
                     if (i >= dockTiles.size) break
-                    val (pType, rem) = entries[i]
+                    val pType = dockTileTypes[i] ?: continue
+                    val rem = dockTileCounts[i]
                     val activeWire = pType.isConnectorTool && engine.editor.pendingWireType == pType.connectorToolType
                     val tileBg = when {
                         activeWire -> GameUiPalette.ACCENT_PRIMARY
@@ -1162,57 +1238,57 @@ class WorkshopHudAndModals(
 
         // Icons & text pass
         batch.begin()
-        val cy = WorkshopConstants.TOP_HUD_Y + 26f
-        val leftLabel = if (puzzle != null) "${puzzle.id} ${puzzle.goalSummary}" else "SANDBOX (${engine.editor.gravity.label})"
-        GameUiPrimitives.drawLeftText(batch, sprites.font, layout, leftLabel, 14f, cy, WorkshopTypography.PILL_LABEL, GameUiPalette.TEXT_PRIMARY)
+        val cy = topHudY + topHudH * 0.5f
+        val leftLabel = puzzle?.hudLabel ?: SANDBOX_HUD_LABELS[engine.editor.gravity.ordinal]
+        GameUiPrimitives.drawLeftText(batch, sprites.font, layout, leftLabel, chromeLayout.topHudLeftLabelX, cy, WorkshopTypography.PILL_LABEL, GameUiPalette.TEXT_PRIMARY)
 
         // Top HUD Icons (zero text on buttons)
         if (!isSim) {
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icUndo, hudUndo, 26f,
                 tint = if (canUndo) GameUiPalette.TEXT_PRIMARY else GameUiPalette.ICON_DISABLED,
-                pressed = canUndo && isPressed(hudUndo),
+                pressed = canUndo && isHudPressed(hudUndo),
             )
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icRedo, hudRedo, 26f,
                 tint = if (canRedo) GameUiPalette.TEXT_PRIMARY else GameUiPalette.ICON_DISABLED,
-                pressed = canRedo && isPressed(hudRedo),
+                pressed = canRedo && isHudPressed(hudRedo),
             )
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icGrid, hudGrid, 26f,
                 tint = if (engine.editor.snapGridEnabled) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
-                pressed = isPressed(hudGrid),
+                pressed = isHudPressed(hudGrid),
             )
         }
         if (isZoomed) {
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icFit, hudFit, 26f,
                 tint = GameUiPalette.ACCENT_PRIMARY,
-                pressed = isPressed(hudFit),
+                pressed = isHudPressed(hudFit),
             )
         }
         if (engine.isSandboxMode()) {
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icSlots, hudSlots, 26f,
                 tint = GameUiPalette.TEXT_PRIMARY,
-                pressed = isPressed(hudSlots),
+                pressed = isHudPressed(hudSlots),
             )
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icEnv, hudHintOrEnv, 26f,
                 tint = GameUiPalette.ACCENT_WARN,
-                pressed = isPressed(hudHintOrEnv),
+                pressed = isHudPressed(hudHintOrEnv),
             )
         } else if (!isSim) {
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icHint, hudHintOrEnv, 26f,
                 tint = if (engine.hintStage > 0) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY,
-                pressed = isPressed(hudHintOrEnv),
+                pressed = isHudPressed(hudHintOrEnv),
             )
         }
         GameUiPrimitives.drawIconCentered(
             batch, sprites.icSpeed, hudSpeed, 26f,
             tint = if (engine.fastForward) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY,
-            pressed = isPressed(hudSpeed),
+            pressed = isHudPressed(hudSpeed),
         )
         GameUiPrimitives.drawIconCentered(
             batch,
@@ -1220,12 +1296,12 @@ class WorkshopHudAndModals(
             hudPlayStop,
             if (isSim) 26f else 28f,
             tint = GameUiPalette.TEXT_ON_ACCENT,
-            pressed = isPressed(hudPlayStop),
+            pressed = isHudPressed(hudPlayStop),
         )
         GameUiPrimitives.drawIconCentered(
             batch, sprites.icPause, hudPause, 24f,
             tint = GameUiPalette.TEXT_PRIMARY,
-            pressed = isPressed(hudPause),
+            pressed = isHudPressed(hudPause),
         )
 
         // Hint banner text + icon buttons
@@ -1236,18 +1312,18 @@ class WorkshopHudAndModals(
             if (line2 == null) {
                 GameUiPrimitives.drawLeftText(
                     batch, sprites.font, layout, cachedHintLine1,
-                    WorkshopModalLayouts.HINT_TEXT_X, WorkshopModalLayouts.HINT_SINGLE_LINE_Y,
+                    chromeLayout.hintTextX, chromeLayout.hintSingleLineY,
                     WorkshopTypography.BODY_COMPACT, GameUiPalette.TEXT_PRIMARY,
                 )
             } else {
                 GameUiPrimitives.drawLeftText(
                     batch, sprites.font, layout, cachedHintLine1,
-                    WorkshopModalLayouts.HINT_TEXT_X, WorkshopModalLayouts.HINT_LINE1_Y,
+                    chromeLayout.hintTextX, chromeLayout.hintLine1Y,
                     WorkshopTypography.BODY_COMPACT, GameUiPalette.TEXT_PRIMARY,
                 )
                 GameUiPrimitives.drawLeftText(
                     batch, sprites.font, layout, line2,
-                    WorkshopModalLayouts.HINT_TEXT_X, WorkshopModalLayouts.HINT_LINE2_Y,
+                    chromeLayout.hintTextX, chromeLayout.hintLine2Y,
                     WorkshopTypography.BODY_COMPACT, GameUiPalette.TEXT_PRIMARY,
                 )
             }
@@ -1271,18 +1347,19 @@ class WorkshopHudAndModals(
         if (wiringLabel != null) {
             GameUiPrimitives.drawCenteredText(
                 batch, sprites.font, layout, wiringLabel,
-                WorkshopModalLayouts.WIRING_PROMPT_CX, WorkshopModalLayouts.WIRING_PROMPT_CY,
+                chromeLayout.wiringPromptCx, wiringCy,
                 WorkshopTypography.PILL_LABEL, GameUiPalette.ACCENT_PRIMARY,
             )
         }
 
         // Parts Dock icons & badges
         if (!isSim && !dockCollapsed) {
-            val entries = currentDockEntries()
-            for (i in entries.indices) {
+            for (i in 0 until dockTileCount) {
                 if (i >= dockTiles.size) break
-                val (pType, rem) = entries[i]
+                val pType = dockTileTypes[i] ?: continue
+                val rem = dockTileCounts[i]
                 val rect = dockTiles[i]
+                val activeWire = pType.isConnectorTool && engine.editor.pendingWireType == pType.connectorToolType
                 val tex = sprites.iconFor(pType)
                 val maxIcon = WorkshopModalLayouts.DOCK_ICON_MAX
                 val aspect = tex.width.toFloat() / tex.height.coerceAtLeast(1).toFloat()
@@ -1290,10 +1367,14 @@ class WorkshopHudAndModals(
                 val dh = if (aspect >= 1f) maxIcon / aspect else maxIcon
                 val pressShift = if (rem > 0 && isPressed(rect)) 1.5f else 0f
                 batch.setColor(1f, 1f, 1f, if (rem > 0) 1f else 0.35f)
-                batch.draw(tex, rect.x + (rect.w - dw) * 0.5f, rect.y + 19f + (32f - dh) * 0.5f - pressShift, dw, dh)
+                batch.draw(tex, rect.x + (rect.w - dw) * 0.5f, rect.y + 22f + (36f - dh) * 0.5f - pressShift, dw, dh)
                 batch.setColor(1f, 1f, 1f, 1f)
-                val badge = if (engine.isSandboxMode()) pType.shortCode else "x$rem"
-                val badgeColor = if (rem > 0) GameUiPalette.TEXT_PRIMARY else GameUiPalette.TEXT_SECONDARY
+                val badge = if (engine.isSandboxMode()) pType.shortCode else countBadgeFor(rem)
+                val badgeColor = when {
+                    activeWire -> GameUiPalette.TEXT_ON_ACCENT
+                    rem > 0 -> GameUiPalette.TEXT_PRIMARY
+                    else -> GameUiPalette.TEXT_SECONDARY
+                }
                 GameUiPrimitives.drawCenteredText(
                     batch, sprites.font, layout, badge,
                     rect.centerX, rect.y + WorkshopModalLayouts.DOCK_BADGE_OFFSET_Y,
@@ -1311,12 +1392,13 @@ class WorkshopHudAndModals(
                 )
             }
         } else if (!isSim && dockCollapsed) {
+            val dc = chromeLayout.dockCollapsedPanel
             GameUiPrimitives.drawIconAt(
                 batch,
                 sprites.icToolbox,
-                worldW - WorkshopConstants.DOCK_COLLAPSED_W * 0.5f,
-                WorkshopConstants.PLAYFIELD_BOTTOM + WorkshopConstants.PLAYFIELD_H * 0.5f,
-                24f,
+                dc.centerX,
+                dc.centerY,
+                28f,
                 tint = GameUiPalette.ACCENT_PRIMARY,
             )
         }
@@ -1409,10 +1491,11 @@ class WorkshopHudAndModals(
 
         batch.begin()
         val cx = modalCard.centerX
+        ensureStarLabelsCached(progress.totalStars)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, spec.titleY, WorkshopTypography.HERO_TITLE, GameUiPalette.ACCENT_WARN)
         GameUiPrimitives.drawCenteredText(
             batch, sprites.font, layout,
-            "16-BIT CONTRAPTION WORKSHOP  |  ${progress.totalStars} / 90",
+            cachedTitleStarsLabel,
             cx - 12f, spec.subtitleY, WorkshopTypography.SUBTITLE, GameUiPalette.TEXT_SECONDARY,
         )
         GameUiPrimitives.drawIconAt(
@@ -1482,13 +1565,14 @@ class WorkshopHudAndModals(
         shapes.end()
 
         batch.begin()
+        ensureStarLabelsCached(progress.totalStars)
         GameUiPrimitives.drawIconCentered(
             batch, sprites.icBack, chapterBack, 26f,
             tint = GameUiPalette.TEXT_PRIMARY, pressed = isPressed(chapterBack),
         )
         GameUiPrimitives.drawCenteredText(
             batch, sprites.font, layout,
-            "CAMPAIGN CHAPTERS  |  ${progress.totalStars} / 90",
+            cachedChapterStarsLabel,
             spec.headerCx, spec.headerY, WorkshopTypography.MODAL_TITLE_COMPACT, GameUiPalette.TEXT_PRIMARY,
         )
         GameUiPrimitives.drawIconAt(
@@ -1509,7 +1593,7 @@ class WorkshopHudAndModals(
             val c = puzzleCards[i]
             val stars = progress.records[p.id]?.stars ?: 0
             GameUiPrimitives.drawLeftText(
-                batch, sprites.font, layout, "${p.id} ${p.title}",
+                batch, sprites.font, layout, p.idAndTitle,
                 c.x + spec.cardTextPadX, c.y + c.h - spec.cardTitleOffsetFromTop,
                 WorkshopTypography.SUBTITLE, GameUiPalette.ACCENT_WARN,
             )
@@ -1620,8 +1704,8 @@ class WorkshopHudAndModals(
             )
         }
 
-        val timeText = String.format(java.util.Locale.US, "TIME: %.1fS  |  PARTS: %d", engine.simTimeSec, engine.lastSolvedPartsUsed)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, timeText, cx, spec.statsY, WorkshopTypography.SUBTITLE, GameUiPalette.TEXT_SECONDARY)
+        ensureSolvedStatsCached(engine.simTimeSec, engine.lastSolvedPartsUsed)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, cachedSolvedStatsLabel, cx, spec.statsY, WorkshopTypography.SUBTITLE, GameUiPalette.TEXT_SECONDARY)
 
         val hasNext = engine.currentPuzzle?.let { PuzzleCatalog.nextPuzzle(it.id) != null } ?: false
         GameUiPrimitives.drawIconCentered(
@@ -1685,6 +1769,7 @@ class WorkshopHudAndModals(
     private fun renderSettingsSheet(batch: SpriteBatch, shapes: ShapeRenderer, s: PlayerSettings) {
         layoutSettingsSheet()
         val spec = settingsLayout
+        val sysReduced = buildInfo.systemReducedMotionProvider()
         GameUiPrimitives.drawModalBackdropAndCard(shapes, 0f, 0f, worldW, worldH, modalCard, GameUiPalette.ACCENT_PRIMARY)
 
         GameUiPrimitives.enableAlphaBlend()
@@ -1692,7 +1777,11 @@ class WorkshopHudAndModals(
         GameUiPrimitives.drawButtonFilled(shapes, sheetClose, GameUiPalette.ACCENT_PRIMARY, null, pressed = isPressed(sheetClose))
         for (i in 0 until 8) {
             val border = if (i == 7) GameUiPalette.ACCENT_DANGER else GameUiPalette.BORDER_SUBTLE
-            GameUiPrimitives.drawButtonFilled(shapes, setRows[i], GameUiPalette.SURFACE_ELEVATED, border, pressed = isPressed(setRows[i]))
+            val rowDisabled = i == 5 && sysReduced
+            GameUiPrimitives.drawButtonFilled(
+                shapes, setRows[i], GameUiPalette.SURFACE_ELEVATED, border,
+                pressed = !rowDisabled && isPressed(setRows[i]),
+            )
             // Cleanly sized status pill indicator on rows 0..5
             if (i <= 5) {
                 spec.pillRectFor(i, settingsPillRect)
@@ -1702,7 +1791,7 @@ class WorkshopHudAndModals(
                     2 -> s.hapticsEnabled
                     3 -> s.assistMode == AssistMode.ASSISTED
                     4 -> s.snapGridDefault
-                    else -> s.reducedMotion
+                    else -> s.reducedMotion || sysReduced
                 }
                 GameUiPrimitives.drawRoundedRectFilled(
                     shapes,
@@ -1731,12 +1820,13 @@ class WorkshopHudAndModals(
                 else -> sprites.icDelete
             }
             val labelCol = if (i == 7) GameUiPalette.ACCENT_DANGER else GameUiPalette.TEXT_PRIMARY
+            val rowPressed = !(i == 5 && sysReduced) && isPressed(r)
             GameUiPrimitives.drawIconLeftOfText(
                 batch, icon, sprites.font, layout, SETTINGS_LABELS[i], r,
                 iconSize = spec.rowIconSize, textScale = WorkshopTypography.ROW_LABEL, color = labelCol,
-                gap = spec.rowIconGap, centered = false, leftPad = spec.rowLeftPad, pressed = isPressed(r),
+                gap = spec.rowIconGap, centered = false, leftPad = spec.rowLeftPad, pressed = rowPressed,
             )
-            val cy = r.centerY - (if (isPressed(r)) 1.5f else 0f)
+            val cy = r.centerY - (if (rowPressed) 1.5f else 0f)
             if (i <= 5) {
                 spec.pillRectFor(i, settingsPillRect)
                 val isOn = when (i) {
@@ -1745,10 +1835,15 @@ class WorkshopHudAndModals(
                     2 -> s.hapticsEnabled
                     3 -> s.assistMode == AssistMode.ASSISTED
                     4 -> s.snapGridDefault
-                    else -> s.reducedMotion
+                    else -> s.reducedMotion || sysReduced
                 }
                 val valText = when (i) {
                     3 -> if (isOn) "ASSIST" else "CLASSIC"
+                    5 -> when {
+                        sysReduced -> "ON (SYS)"
+                        s.reducedMotion -> "ON"
+                        else -> "OFF"
+                    }
                     else -> if (isOn) "ON" else "OFF"
                 }
                 val valCol = if (isOn) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_SECONDARY
@@ -1835,7 +1930,7 @@ class WorkshopHudAndModals(
 
         GameUiPrimitives.drawIconCentered(batch, sprites.icClose, sheetClose, 24f, GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(sheetClose))
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "CONTRAPTION WORKS", cx, spec.appNameY, WorkshopTypography.ABOUT_APP_NAME, GameUiPalette.ACCENT_WARN)
-        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "v${buildInfo.versionName} (${buildInfo.versionCode})  |  MIT LICENSE", cx, spec.versionY, WorkshopTypography.SUBTITLE, GameUiPalette.TEXT_PRIMARY)
+        GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, versionLabel, cx, spec.versionY, WorkshopTypography.SUBTITLE, GameUiPalette.TEXT_PRIMARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Offline - Ad-free - No data collected", pill.centerX, pill.centerY, WorkshopTypography.PILL_LABEL, GameUiPalette.ACCENT_SUCCESS)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "Happy Puppy Apps", cx, spec.footerY, WorkshopTypography.PILL_LABEL, GameUiPalette.TEXT_SECONDARY)
         GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, "PRIVACY POLICY", modalBtn1.centerX, modalBtn1.centerY, WorkshopTypography.ROW_LABEL, GameUiPalette.TEXT_PRIMARY)
@@ -1903,12 +1998,12 @@ class WorkshopHudAndModals(
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "GRAVITY", spec.titleX, spec.gravLabelY, WorkshopTypography.BUTTON_LABEL, GameUiPalette.TEXT_SECONDARY)
         for (i in GravityPreset.entries.indices) {
             val active = engine.editor.gravity == GravityPreset.entries[i]
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, GravityPreset.entries[i].label.uppercase(), envGravBtns[i].centerX, envGravBtns[i].centerY, WorkshopTypography.BUTTON_LABEL, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, GRAVITY_UPPER_LABELS[i], envGravBtns[i].centerX, envGravBtns[i].centerY, WorkshopTypography.BUTTON_LABEL, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
         }
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "AIR PRESSURE", spec.titleX, spec.airLabelY, WorkshopTypography.BUTTON_LABEL, GameUiPalette.TEXT_SECONDARY)
         for (i in AirPressurePreset.entries.indices) {
             val active = engine.editor.airPressure == AirPressurePreset.entries[i]
-            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, AirPressurePreset.entries[i].label.uppercase(), envAirBtns[i].centerX, envAirBtns[i].centerY, WorkshopTypography.BUTTON_LABEL, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
+            GameUiPrimitives.drawCenteredText(batch, sprites.font, layout, AIR_UPPER_LABELS[i], envAirBtns[i].centerX, envAirBtns[i].centerY, WorkshopTypography.BUTTON_LABEL, if (active) GameUiPalette.TEXT_ON_ACCENT else GameUiPalette.TEXT_PRIMARY)
         }
         GameUiPrimitives.drawLeftText(batch, sprites.font, layout, "WORKSHOP SCENE", spec.titleX, spec.bgLabelY, WorkshopTypography.BUTTON_LABEL, GameUiPalette.TEXT_SECONDARY)
         for (i in BackdropTheme.entries.indices) {
@@ -1965,8 +2060,14 @@ class WorkshopHudAndModals(
         for (i in 0 until 6) {
             val slot = progress.sandboxSlots[i]
             val cy = slotSaveBtns[i].centerY
-            val info = if (slot.hasData) "${slot.name} (${slot.blueprint?.parts?.size ?: 0} parts)" else "Slot ${i + 1} (Empty)"
-            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, info, spec.rowTextX, cy, WorkshopTypography.ROW_LABEL, GameUiPalette.TEXT_PRIMARY)
+            val partCount = if (slot.hasData) (slot.blueprint?.parts?.size ?: 0) else -1
+            val slotName = if (slot.hasData) slot.name else null
+            if (cachedSlotParts[i] != partCount || cachedSlotNames[i] != slotName) {
+                cachedSlotParts[i] = partCount
+                cachedSlotNames[i] = slotName
+                cachedSlotLabels[i] = if (slot.hasData) "${slot.name} ($partCount parts)" else "Slot ${i + 1} (Empty)"
+            }
+            GameUiPrimitives.drawLeftText(batch, sprites.font, layout, cachedSlotLabels[i], spec.rowTextX, cy, WorkshopTypography.ROW_LABEL, GameUiPalette.TEXT_PRIMARY)
             GameUiPrimitives.drawIconCentered(
                 batch, sprites.icSlots, slotSaveBtns[i], 26f,
                 tint = GameUiPalette.TEXT_ON_ACCENT, pressed = isPressed(slotSaveBtns[i]),
@@ -1980,8 +2081,15 @@ class WorkshopHudAndModals(
         batch.end()
     }
 
+    private fun countBadgeFor(rem: Int): String =
+        if (rem in COUNT_BADGES.indices) COUNT_BADGES[rem] else "x$rem"
+
     private companion object {
         const val HINT_STAGE2_TEXT = "Blueprint Ghost active (max 1 Star). Place parts on cyan outlines."
+        val COUNT_BADGES = Array(20) { "x$it" }
+        val GRAVITY_UPPER_LABELS = GravityPreset.entries.map { it.label.uppercase() }.toTypedArray()
+        val AIR_UPPER_LABELS = AirPressurePreset.entries.map { it.label.uppercase() }.toTypedArray()
+        val SANDBOX_HUD_LABELS = GravityPreset.entries.map { "SANDBOX (${it.label})" }.toTypedArray()
         val CHAPTER_TAB_LABELS = arrayOf("CH 1", "CH 2", "CH 3", "CH 4", "CH 5")
         val BACKDROP_SHORT_LABELS = arrayOf("WOOD", "CLOCK", "ATTIC", "LAB", "LUNAR")
         val SETTINGS_LABELS = arrayOf(

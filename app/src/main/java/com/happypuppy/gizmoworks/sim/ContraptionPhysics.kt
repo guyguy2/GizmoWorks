@@ -26,7 +26,7 @@ object ContraptionPhysics {
 
         // Apply gravity, balloon buoyancy, and rocket thrust to dynamic parts
         for (p in parts) {
-            if (!p.alive || p.popped || p.shattered) continue
+            if (!p.alive || p.popped || p.shattered || p.inBasket) continue
 
             if (p.type == PartType.BOTTLE_ROCKET) {
                 if (p.ignited) {
@@ -93,7 +93,7 @@ object ContraptionPhysics {
             }
 
             for (dst in parts) {
-                if (!dst.alive || dst.popped || dst.shattered || !dst.type.isDynamic) continue
+                if (!dst.alive || dst.popped || dst.shattered || dst.inBasket || !dst.type.isDynamic) continue
                 if (dst.type == PartType.BOTTLE_ROCKET && !dst.ignited) continue
                 val relX = dst.x - src.x
                 val relY = dst.y - src.y
@@ -122,7 +122,7 @@ object ContraptionPhysics {
         for (pass in 0 until subPasses) {
             // Integrate dynamic parts + dominoes + seesaws
             for (p in parts) {
-                if (!p.alive || p.popped || p.shattered) continue
+                if (!p.alive || p.popped || p.shattered || p.inBasket) continue
 
                 if (p.type.isDynamic) {
                     if (p.type == PartType.BOTTLE_ROCKET && !p.ignited) continue
@@ -147,7 +147,7 @@ object ContraptionPhysics {
             // Static/kinematic OBB surfaces vs dynamic circles/crates/rockets
             for (i in parts.indices) {
                 val dyn = parts[i]
-                if (!dyn.alive || dyn.popped || dyn.shattered || !dyn.type.isDynamic) continue
+                if (!dyn.alive || dyn.popped || dyn.shattered || dyn.inBasket || !dyn.type.isDynamic) continue
                 if (dyn.type == PartType.BOTTLE_ROCKET && !dyn.ignited) continue
 
                 for (j in parts.indices) {
@@ -180,11 +180,11 @@ object ContraptionPhysics {
             // Dynamic vs dynamic collisions (circle-circle, crate-circle, rocket-crate)
             for (i in parts.indices) {
                 val a = parts[i]
-                if (!a.alive || a.popped || a.shattered || !a.type.isDynamic) continue
+                if (!a.alive || a.popped || a.shattered || a.inBasket || !a.type.isDynamic) continue
                 if (a.type == PartType.BOTTLE_ROCKET && !a.ignited) continue
                 for (j in i + 1 until parts.size) {
                     val b = parts[j]
-                    if (!b.alive || b.popped || b.shattered || !b.type.isDynamic) continue
+                    if (!b.alive || b.popped || b.shattered || b.inBasket || !b.type.isDynamic) continue
                     if (b.type == PartType.BOTTLE_ROCKET && !b.ignited) continue
                     resolveDynamicPair(a, b, events)
                 }
@@ -405,7 +405,7 @@ object ContraptionPhysics {
         events: MutableList<SimEvent>,
     ) {
         for (other in allParts) {
-            if (!other.alive || other.popped || other.shattered || !other.type.isDynamic) continue
+            if (!other.alive || other.popped || other.shattered || other.inBasket || !other.type.isDynamic) continue
             val dx = other.x - seesaw.x
             val dy = other.y - seesaw.y
             if (abs(dx) > seesaw.effectiveWidth * 0.56f || abs(dy) > 46f) continue
@@ -585,7 +585,7 @@ object ContraptionPhysics {
             for (j in parts.indices) {
                 if (i == j) continue
                 val target = parts[j]
-                if (!target.alive || target.popped || target.shattered) continue
+                if (!target.alive || target.popped || target.shattered || target.inBasket) continue
                 val dist = hypot(target.x - reachX, target.y - reachY)
                 if (dist > 30f) continue
 

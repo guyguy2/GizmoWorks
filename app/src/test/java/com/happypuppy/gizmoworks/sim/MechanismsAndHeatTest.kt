@@ -147,4 +147,28 @@ class MechanismsAndHeatTest {
         assertTrue("Hamster wheel awakened and powered lamp", hamster.powered && lamp.lit)
         assertTrue("Spike strip popped balloon", balloon.popped)
     }
+
+    @Test
+    fun capturedBallRemainsHeldInsideGoalBasketUnderGravity() {
+        val basket = PlacedPart(1, PartType.GOAL_BASKET, 360f, 220f, locked = true)
+        val ball = PlacedPart(2, PartType.BASKETBALL, 360f, 238f).apply { vy = -40f }
+        val parts = listOf(basket, ball)
+        val events = mutableListOf<SimEvent>()
+
+        // Capture ball into goal basket
+        MechanismSystems.stepMechanisms(parts, emptyList(), WorkshopConstants.FIXED_STEP, events)
+        assertTrue("Ball should be captured by Goal Basket", ball.inBasket)
+
+        // Step 60 physics ticks (1.0 second) under full Earth gravity
+        repeat(60) {
+            ContraptionPhysics.stepForces(parts, GravityPreset.EARTH, AirPressurePreset.NORMAL, WorkshopConstants.FIXED_STEP)
+            ContraptionPhysics.stepBodiesAndCollisions(parts, WorkshopConstants.FIXED_STEP, events)
+            MechanismSystems.stepMechanisms(parts, emptyList(), WorkshopConstants.FIXED_STEP, events)
+        }
+
+        assertTrue("Ball must remain marked inBasket", ball.inBasket)
+        org.junit.Assert.assertEquals(basket.x, ball.x, 0.01f)
+        org.junit.Assert.assertEquals(basket.y - 4f, ball.y, 0.01f)
+        org.junit.Assert.assertEquals(0f, ball.vy, 0.01f)
+    }
 }

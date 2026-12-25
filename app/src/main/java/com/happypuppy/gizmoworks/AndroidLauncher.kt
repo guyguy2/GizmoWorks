@@ -20,6 +20,21 @@ class AndroidLauncher : AndroidApplication() {
     @Volatile
     private var firstFrameRendered: Boolean = false
 
+    @Volatile
+    private var cachedSystemReducedMotion: Boolean = false
+
+    @Volatile
+    private var safeInsetLeftPx: Int = 0
+
+    @Volatile
+    private var safeInsetRightPx: Int = 0
+
+    @Volatile
+    private var safeInsetTopPx: Int = 0
+
+    @Volatile
+    private var safeInsetBottomPx: Int = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         val splashStartMs = SystemClock.uptimeMillis()
@@ -27,6 +42,7 @@ class AndroidLauncher : AndroidApplication() {
             !firstFrameRendered && (SystemClock.uptimeMillis() - splashStartMs) < SPLASH_MAX_HOLD_MS
         }
         super.onCreate(savedInstanceState)
+        cachedSystemReducedMotion = readSystemReducedMotion()
         configureEdgeToEdgeSystemBars()
         val config = AndroidApplicationConfiguration().apply {
             useAccelerometer = false
@@ -37,17 +53,61 @@ class AndroidLauncher : AndroidApplication() {
             GizmoWorksGdxGame(
                 buildInfo = readBuildInfo(),
                 onRateApp = { openPlayStore() },
-                onOpenPrivacy = { openUrl("https://guyguy2.github.io/happypuppy-privacy/gizmo-works.html") },
+                onOpenPrivacy = { openUrl("https://guyguy2.github.io/GizmoWorks/privacy.html") },
                 onFirstFrameRendered = { firstFrameRendered = true },
             ),
             config,
         )
+        installSafeAreaInsetsListener()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cachedSystemReducedMotion = readSystemReducedMotion()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
+            cachedSystemReducedMotion = readSystemReducedMotion()
             configureEdgeToEdgeSystemBars()
+            window.decorView.requestApplyInsets()
+        }
+    }
+
+    private fun installSafeAreaInsetsListener() {
+        val decor = window.decorView
+        decor.setOnApplyWindowInsetsListener { view, insets ->
+            updateSafeInsetsFromWindowInsets(insets)
+            view.onApplyWindowInsets(insets)
+        }
+        decor.rootWindowInsets?.let { updateSafeInsetsFromWindowInsets(it) }
+        decor.requestApplyInsets()
+    }
+
+    private fun updateSafeInsetsFromWindowInsets(insets: WindowInsets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cutout = insets.getInsets(WindowInsets.Type.displayCutout())
+            val mandatory = insets.getInsets(WindowInsets.Type.mandatorySystemGestures())
+            safeInsetLeftPx = cutout.left
+            safeInsetRightPx = cutout.right
+            safeInsetTopPx = cutout.top
+            safeInsetBottomPx = maxOf(cutout.bottom, mandatory.bottom)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val cutout = insets.displayCutout
+            safeInsetLeftPx = cutout?.safeInsetLeft ?: 0
+            safeInsetRightPx = cutout?.safeInsetRight ?: 0
+            safeInsetTopPx = cutout?.safeInsetTop ?: 0
+            safeInsetBottomPx = cutout?.safeInsetBottom ?: 0
+        }
+    }
+
+    private fun copySafeInsetsPx(out: IntArray) {
+        if (out.size >= 4) {
+            out[0] = safeInsetLeftPx
+            out[1] = safeInsetRightPx
+            out[2] = safeInsetTopPx
+            out[3] = safeInsetBottomPx
         }
     }
 
@@ -122,8 +182,9 @@ class AndroidLauncher : AndroidApplication() {
         return AppBuildInfo(
             versionName = vName,
             versionCode = vCode,
-            systemReducedMotion = readSystemReducedMotion(),
-            systemReducedMotionProvider = ::readSystemReducedMotion,
+            systemReducedMotion = cachedSystemReducedMotion,
+            systemReducedMotionProvider = { cachedSystemReducedMotion },
+            readSafeInsetsPx = ::copySafeInsetsPx,
         )
     }
 

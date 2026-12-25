@@ -19,6 +19,7 @@ import com.happypuppy.gizmoworks.sim.SimEvent
 import com.happypuppy.gizmoworks.sim.WorkshopConstants
 import com.happypuppy.gizmoworks.ui.ActiveSheet
 import com.happypuppy.gizmoworks.ui.AppBuildInfo
+import com.happypuppy.gizmoworks.ui.SafeInsets
 import com.happypuppy.gizmoworks.ui.StartupSplashController
 import com.happypuppy.gizmoworks.ui.WorkshopHudAndModals
 
@@ -51,6 +52,14 @@ class GizmoWorksGdxGame(
 
     private val splashController = StartupSplashController()
     private val frameEvents = ArrayList<SimEvent>(16)
+    private val safeInsetsPxBuf = IntArray(4)
+    private var lastInsetLeftPx: Int = -1
+    private var lastInsetRightPx: Int = -1
+    private var lastInsetTopPx: Int = -1
+    private var lastInsetBottomPx: Int = -1
+    private var lastScreenW: Int = 0
+    private var lastScreenH: Int = 0
+    private var currentSafeInsets: SafeInsets = SafeInsets.ZERO
     private var firstFrameNotified = false
 
     override fun create() {
@@ -129,13 +138,51 @@ class GizmoWorksGdxGame(
     }
 
     override fun resize(width: Int, height: Int) {
+        lastScreenW = width
+        lastScreenH = height
         worldViewport.update(width, height, true)
         uiViewport.update(width, height, true)
+        syncSafeInsetsIfChanged(force = true)
         inputController.resetCameraFit()
-        hudAndModals.updateLayout(uiViewport.worldWidth, uiViewport.worldHeight)
+    }
+
+    private fun syncSafeInsetsIfChanged(force: Boolean) {
+        buildInfo.readSafeInsetsPx(safeInsetsPxBuf)
+        val l = safeInsetsPxBuf[0]
+        val r = safeInsetsPxBuf[1]
+        val t = safeInsetsPxBuf[2]
+        val b = safeInsetsPxBuf[3]
+        if (!force &&
+            l == lastInsetLeftPx &&
+            r == lastInsetRightPx &&
+            t == lastInsetTopPx &&
+            b == lastInsetBottomPx
+        ) {
+            return
+        }
+        lastInsetLeftPx = l
+        lastInsetRightPx = r
+        lastInsetTopPx = t
+        lastInsetBottomPx = b
+
+        val sw = lastScreenW.coerceAtLeast(1).toFloat()
+        val sh = lastScreenH.coerceAtLeast(1).toFloat()
+        val uxPerPx = uiViewport.worldWidth / sw
+        val uyPerPx = uiViewport.worldHeight / sh
+        currentSafeInsets = SafeInsets(
+            left = (l * uxPerPx).coerceIn(0f, uiViewport.worldWidth * 0.25f),
+            right = (r * uxPerPx).coerceIn(0f, uiViewport.worldWidth * 0.25f),
+            top = (t * uyPerPx).coerceIn(0f, uiViewport.worldHeight * 0.20f),
+            bottom = (b * uyPerPx).coerceIn(0f, uiViewport.worldHeight * 0.20f),
+        )
+        hudAndModals.updateLayout(uiViewport.worldWidth, uiViewport.worldHeight, currentSafeInsets)
+        if (!force && inputController.cameraZoom <= 1.02f) {
+            inputController.resetCameraFit()
+        }
     }
 
     override fun render() {
+        syncSafeInsetsIfChanged(force = false)
         val rawDt = Gdx.graphics.deltaTime.coerceIn(0f, 0.05f)
         val settings = engine.progress.settings
         val reducedMotion = settings.reducedMotion || buildInfo.systemReducedMotionProvider()
@@ -156,8 +203,8 @@ class GizmoWorksGdxGame(
 
         frameEvents.clear()
         engine.drainEvents(frameEvents)
-        renderer.consumeEvents(frameEvents, engine)
-        renderer.stepVisuals(rawDt, engine)
+        renderer.consumeEvents(frameEvents, engine, reducedMotion)
+        renderer.stepVisuals(rawDt, engine, reducedMotion)
         hudAndModals.stepAnimation(rawDt)
 
         audio.handleEvents(frameEvents, settings, reducedMotion)
@@ -191,6 +238,7 @@ class GizmoWorksGdxGame(
             dragAnchorY = inputController.dragAnchorWorldY,
             rubberBandX = inputController.rubberBandWorldX,
             rubberBandY = inputController.rubberBandWorldY,
+            reducedMotion = reducedMotion,
         )
 
         // 2. UI / HUD / Modal overlay pass

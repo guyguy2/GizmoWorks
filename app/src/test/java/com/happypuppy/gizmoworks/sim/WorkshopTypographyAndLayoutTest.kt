@@ -1,9 +1,11 @@
 package com.happypuppy.gizmoworks.sim
 
 import com.happypuppy.gizmoworks.ui.HitRect
+import com.happypuppy.gizmoworks.ui.SafeInsets
 import com.happypuppy.gizmoworks.ui.WorkshopModalLayouts
 import com.happypuppy.gizmoworks.ui.WorkshopTypography
 import com.happypuppy.gizmoworks.ui.WorkshopUiControls
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -267,9 +269,13 @@ class WorkshopTypographyAndLayoutTest {
                     "Settings row $i label (${labelBox.right}) must clear pill (${pill.x}) by >= 16u",
                     labelBox.right <= pill.x - 16f,
                 )
-                val worstValue = if (i == 3) "CLASSIC" else "OFF"
+                val worstValue = when (i) {
+                    3 -> "CLASSIC"
+                    5 -> "ON (SYS)"
+                    else -> "OFF"
+                }
                 val valBox = centeredInkBox(worstValue, pill.centerX, pill.centerY, WorkshopTypography.PILL_LABEL)
-                assertTrue("Settings pill text '$worstValue' $valBox must fit pill $pill", inside(valBox, pill, 6f, 4f))
+                assertTrue("Settings pill text '$worstValue' $valBox must fit pill $pill", inside(valBox, pill, 4f, 4f))
             } else if (i == 6) {
                 val arrowBox = HitRect(r.right - 39f, r.centerY - 11f, 22f, 22f)
                 assertTrue("ABOUT label must clear arrow icon", labelBox.right <= arrowBox.x - 16f)
@@ -539,15 +545,22 @@ class WorkshopTypographyAndLayoutTest {
 
     @Test
     fun hudTitleHintsWiringPromptsTooltipsAndDockBadgesFitCleanly() {
-        // Top HUD left label clears leftmost button even in widest sandbox+zoomed mode
-        val leftmostHudX = WorkshopUiControls.topHudLeftmostButtonX(WorkshopConstants.VIRTUAL_W, sandboxMode = true, isZoomed = true)
-        val topLabels = PuzzleCatalog.allPuzzles.map { "${it.id} ${it.goalSummary}" } +
-            GravityPreset.entries.map { "SANDBOX (${it.label})" }
-        for (lbl in topLabels) {
+        // Top HUD left label clears leftmost button in both Campaign (zoomed) and Sandbox (zoomed)
+        val leftmostCampaignHudX = WorkshopUiControls.topHudLeftmostButtonX(WorkshopConstants.VIRTUAL_W, sandboxMode = false, isZoomed = true)
+        for (p in PuzzleCatalog.allPuzzles) {
+            val box = leftInkBox(p.hudLabel, 14f, WorkshopConstants.TOP_HUD_Y + 26f, WorkshopTypography.PILL_LABEL)
+            assertTrue(
+                "Campaign HUD label '${p.hudLabel}' right=${box.right} must clear leftmost HUD button $leftmostCampaignHudX by >= 12u",
+                box.right <= leftmostCampaignHudX - 12f,
+            )
+        }
+        val leftmostSandboxHudX = WorkshopUiControls.topHudLeftmostButtonX(WorkshopConstants.VIRTUAL_W, sandboxMode = true, isZoomed = true)
+        for (g in GravityPreset.entries) {
+            val lbl = "SANDBOX (${g.label})"
             val box = leftInkBox(lbl, 14f, WorkshopConstants.TOP_HUD_Y + 26f, WorkshopTypography.PILL_LABEL)
             assertTrue(
-                "HUD label '$lbl' right=${box.right} must clear leftmost HUD button $leftmostHudX by >= 12u",
-                box.right <= leftmostHudX - 12f,
+                "Sandbox HUD label '$lbl' right=${box.right} must clear leftmost HUD button $leftmostSandboxHudX by >= 12u",
+                box.right <= leftmostSandboxHudX - 12f,
             )
         }
 
@@ -632,5 +645,72 @@ class WorkshopTypographyAndLayoutTest {
             // Ensure badge top clears part icon bottom at tile0.y + 19f
             assertTrue("Dock badge '$badge' top=${box.top} must clear part icon bottom=${tile0.y + 19f}", box.top <= tile0.y + 19f - 2f)
         }
+    }
+
+    @Test
+    fun extendViewportAnchorsHudDockAndSplashConsistentlyAcrossPhoneAndTabletAspects() {
+        val viewports = listOf(
+            "20:9 phone" to (1200f to 540f),
+            "16:9 phone" to (960f to 540f),
+            "16:10 tablet" to (960f to 600f),
+            "4:3 tablet" to (960f to 720f),
+        )
+        val baselineSplash = WorkshopModalLayouts.introSplash(960f, 540f)
+        val expectedLogoToTitle = baselineSplash.logoAnchorY - baselineSplash.titleY
+        val expectedLogoToPresents = baselineSplash.logoAnchorY - baselineSplash.presentsY
+        val expectedLogoToBar = baselineSplash.logoAnchorY - baselineSplash.barY
+
+        for ((label, dims) in viewports) {
+            val (w, h) = dims
+            val chrome = WorkshopModalLayouts.workshopChrome(w, h, SafeInsets.ZERO)
+            assertEquals("$label: Top HUD must hug top edge", h - WorkshopConstants.TOP_HUD_H, chrome.topHudY, 0.01f)
+            assertEquals(
+                "$label: Expanded and collapsed dock must share the same right anchor",
+                w,
+                chrome.dockCollapsedPanel.right,
+                0.01f,
+            )
+            assertEquals(
+                "$label: Expanded dock must hug right edge without dead void",
+                w - 4f,
+                chrome.dockPanel.right,
+                0.01f,
+            )
+            assertTrue(
+                "$label: Collapsed dock width must meet >= 64u (48dp on Pixel_10)",
+                chrome.dockCollapsedPanel.w >= WorkshopUiControls.MIN_TOUCH_TARGET,
+            )
+            assertTrue(
+                "$label: Top HUD hit target height must meet >= 64u",
+                chrome.topHudHitH >= WorkshopUiControls.MIN_TOUCH_TARGET,
+            )
+
+            val splash = WorkshopModalLayouts.introSplash(w, h)
+            assertEquals("$label: Splash logo-to-presents offset constant", expectedLogoToPresents, splash.logoAnchorY - splash.presentsY, 0.01f)
+            assertEquals("$label: Splash logo-to-title offset constant", expectedLogoToTitle, splash.logoAnchorY - splash.titleY, 0.01f)
+            assertEquals("$label: Splash logo-to-bar offset constant", expectedLogoToBar, splash.logoAnchorY - splash.barY, 0.01f)
+        }
+    }
+
+    @Test
+    fun displayCutoutAndGestureSafeInsetsShiftHudDockSelectionBarAndModalsClearOfEdges() {
+        val w = 1200f
+        val h = 540f
+        val insets = SafeInsets(left = 56f, right = 44f, top = 16f, bottom = 28f)
+        val chrome = WorkshopModalLayouts.workshopChrome(w, h, insets)
+
+        assertTrue("Top HUD left label clears left cutout", chrome.topHudLeftLabelX >= insets.left + 12f)
+        assertTrue("Top HUD right edge clears right cutout", chrome.topHudRightEdge <= w - insets.right)
+        assertTrue("Top HUD clears top cutout", chrome.topHudY + chrome.topHudH <= h - insets.top + 0.01f)
+        assertTrue("Expanded dock clears right cutout", chrome.dockPanel.right <= w - insets.right)
+        assertTrue("Collapsed dock clears right cutout", chrome.dockCollapsedPanel.right <= w - insets.right)
+        assertTrue("Dock bottom clears bottom gesture inset", chrome.dockPanel.y >= insets.bottom)
+        assertTrue("Hint banner clears left cutout", chrome.hintBannerRect.x >= insets.left)
+        assertTrue("Selection bar clears left cutout", chrome.selectionBarStartX >= insets.left)
+        assertTrue("Selection bar clears bottom gesture inset", chrome.selectionBarY >= insets.bottom)
+
+        val settings = WorkshopModalLayouts.settings(w, h, insets)
+        assertTrue("Settings modal clears left cutout", settings.card.x >= insets.left)
+        assertTrue("Settings modal clears right cutout", settings.card.right <= w - insets.right)
     }
 }

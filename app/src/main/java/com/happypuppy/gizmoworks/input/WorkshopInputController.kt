@@ -85,7 +85,9 @@ class WorkshopInputController(
     fun resetCameraFit() {
         cameraZoom = 1.0f
         worldCam.zoom = 1.0f
-        worldCam.position.set(worldViewport.worldWidth * 0.5f, worldViewport.worldHeight * 0.5f, 0f)
+        val fitX = hudAndModals.playfieldFitCameraX(worldViewport.worldWidth)
+        val fitY = hudAndModals.playfieldFitCameraY(worldViewport.worldHeight)
+        worldCam.position.set(fitX, fitY, 0f)
         worldCam.update()
         hudAndModals.isZoomed = false
     }
@@ -229,8 +231,7 @@ class WorkshopInputController(
             val midX = (x1 + x2) * 0.5f
             val midY = (y1 + y2) * 0.5f
 
-            val ratio = pinchPrevDist / dist
-            cameraZoom = (cameraZoom * ratio).coerceIn(1.0f, 2.0f)
+            cameraZoom = computeNextPinchZoom(cameraZoom, pinchPrevDist, dist)
             worldCam.zoom = 1.0f / cameraZoom
 
             val panDx = (pinchPrevMidX - midX) / cameraZoom
@@ -268,12 +269,13 @@ class WorkshopInputController(
         rubberBandWorldX = wx
         rubberBandWorldY = wy
 
-        // Spawn from Parts Bin once drag crosses into playfield (x < 792)
+        // Spawn from Parts Bin once drag crosses left of the expanded Parts Dock
+        val dockEdgeX = hudAndModals.dockLeftEdge()
         val binType = draggingFromBinType
         if (binType != null) {
             dragAnchorWorldX = wx
             dragAnchorWorldY = wy
-            if (ux < WorkshopConstants.PLAYFIELD_RIGHT) {
+            if (ux < dockEdgeX) {
                 isDockCollapsed = true
                 hudAndModals.dockCollapsed = true
                 val placed = engine.editor.addPart(
@@ -304,7 +306,7 @@ class WorkshopInputController(
                 }
             }
             if (dragMovedPastSlop) {
-                isDockCollapsed = ux < WorkshopConstants.PLAYFIELD_RIGHT
+                isDockCollapsed = ux < dockEdgeX
                 hudAndModals.dockCollapsed = isDockCollapsed
                 engine.editor.movePart(partId, wx, wy + WorkshopConstants.DRAG_THUMB_OFFSET_Y)
             }
@@ -429,14 +431,21 @@ class WorkshopInputController(
             engine.phase == GamePhase.SANDBOX_RUN
 
     private fun clampWorldCamera() {
-        val halfW = (worldViewport.worldWidth * 0.5f) * worldCam.zoom
-        val halfH = (worldViewport.worldHeight * 0.5f) * worldCam.zoom
-        val minX = halfW.coerceAtMost(worldViewport.worldWidth * 0.5f)
-        val maxX = (worldViewport.worldWidth - halfW).coerceAtLeast(minX)
-        val minY = halfH.coerceAtMost(worldViewport.worldHeight * 0.5f)
-        val maxY = (worldViewport.worldHeight - halfH).coerceAtLeast(minY)
-        worldCam.position.x = worldCam.position.x.coerceIn(minX, maxX)
-        worldCam.position.y = worldCam.position.y.coerceIn(minY, maxY)
+        val fitX = hudAndModals.playfieldFitCameraX(worldViewport.worldWidth)
+        val fitY = hudAndModals.playfieldFitCameraY(worldViewport.worldHeight)
+        val maxOffsetX = (worldViewport.worldWidth * 0.5f * (1f - worldCam.zoom)).coerceAtLeast(0f)
+        val maxOffsetY = (worldViewport.worldHeight * 0.5f * (1f - worldCam.zoom)).coerceAtLeast(0f)
+        worldCam.position.x = worldCam.position.x.coerceIn(fitX - maxOffsetX, fitX + maxOffsetX)
+        worldCam.position.y = worldCam.position.y.coerceIn(fitY - maxOffsetY, fitY + maxOffsetY)
         worldCam.update()
+    }
+
+    companion object {
+        fun computeNextPinchZoom(currentZoom: Float, prevDist: Float, nextDist: Float): Float {
+            val safePrev = prevDist.coerceAtLeast(10f)
+            val safeNext = nextDist.coerceAtLeast(10f)
+            val ratio = safeNext / safePrev
+            return (currentZoom * ratio).coerceIn(1.0f, 2.0f)
+        }
     }
 }

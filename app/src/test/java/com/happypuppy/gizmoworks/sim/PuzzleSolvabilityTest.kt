@@ -63,6 +63,22 @@ class PuzzleSolvabilityTest {
             if (engine.phase == GamePhase.PUZZLE_SOLVED) break
         }
         assertEquals(1, engine.lastSolvedStars)
+
+        // Dismissing Stage 1 hint must NOT set usedStage2HintThisRun or cap stars at 1
+        engine.loadCampaignPuzzle(puzzle)
+        assertEquals(1, engine.advanceHint())
+        engine.dismissHint()
+        assertEquals(0, engine.hintStage)
+        assertEquals(false, engine.usedStage2HintThisRun)
+        engine.applyReferenceSolutionForTest()
+        engine.startSimulation()
+        for (t in 0 until 15 * 60) {
+            engine.stepSingleTick()
+            if (engine.phase == GamePhase.PUZZLE_SOLVED) break
+        }
+        assertEquals(GamePhase.PUZZLE_SOLVED, engine.phase)
+        assertEquals(false, engine.usedStage2HintThisRun)
+        assertEquals(3, engine.lastSolvedStars)
     }
 
     private fun assertPuzzleSolves(id: String) {

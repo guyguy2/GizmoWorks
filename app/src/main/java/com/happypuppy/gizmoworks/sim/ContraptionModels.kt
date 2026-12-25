@@ -22,7 +22,7 @@ object WorkshopConstants {
 
     const val DOCK_EXPANDED_X = 796f
     const val DOCK_EXPANDED_W = 160f
-    const val DOCK_COLLAPSED_W = 36f
+    const val DOCK_COLLAPSED_W = 64f
 
     const val SNAP_GRID_SIZE = 8f
     const val DRAG_THUMB_OFFSET_Y = 44f
@@ -660,17 +660,36 @@ data class PlacedPart(
     val effectiveHeight: Float
         get() = type.height
 
-    fun socketWorldPos(socketName: String): Pair<Float, Float> {
-        val sock = type.sockets.firstOrNull { it.name == socketName }
-            ?: type.sockets.firstOrNull()
-            ?: return x to y
+    private fun findSocket(socketName: String): SocketDef? {
+        val sockets = type.sockets
+        for (i in sockets.indices) {
+            if (sockets[i].name == socketName) return sockets[i]
+        }
+        return if (sockets.isNotEmpty()) sockets[0] else null
+    }
+
+    fun socketWorldX(socketName: String): Float {
+        val sock = findSocket(socketName) ?: return x
         val sx = if (flipped) -sock.localX else sock.localX
         val sy = sock.localY
-        val rad = Math.toRadians(angleDeg.toDouble())
-        val cos = kotlin.math.cos(rad).toFloat()
-        val sin = kotlin.math.sin(rad).toFloat()
-        return (x + sx * cos - sy * sin) to (y + sx * sin + sy * cos)
+        val rad = angleDeg * (kotlin.math.PI.toFloat() / 180f)
+        val c = kotlin.math.cos(rad)
+        val s = kotlin.math.sin(rad)
+        return x + sx * c - sy * s
     }
+
+    fun socketWorldY(socketName: String): Float {
+        val sock = findSocket(socketName) ?: return y
+        val sx = if (flipped) -sock.localX else sock.localX
+        val sy = sock.localY
+        val rad = angleDeg * (kotlin.math.PI.toFloat() / 180f)
+        val c = kotlin.math.cos(rad)
+        val s = kotlin.math.sin(rad)
+        return y + sx * s + sy * c
+    }
+
+    fun socketWorldPos(socketName: String): Pair<Float, Float> =
+        socketWorldX(socketName) to socketWorldY(socketName)
 
     fun copyBlueprint(): PlacedPart = PlacedPart(
         id = id,
@@ -777,7 +796,10 @@ data class PuzzleDefinition(
     val hintStage1: String,
     val hintStage2Placements: List<BlueprintPlacement>,
     val hintStage2Connectors: List<BlueprintConnectorHint> = emptyList(),
-)
+) {
+    val idAndTitle: String = "$id $title"
+    val hudLabel: String = "$id $goalSummary"
+}
 
 data class WorkshopBlueprint(
     val parts: List<PlacedPart>,

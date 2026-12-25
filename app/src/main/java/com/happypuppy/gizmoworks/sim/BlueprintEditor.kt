@@ -1,8 +1,11 @@
 package com.happypuppy.gizmoworks.sim
 
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Pure-Kotlin blueprint editing state, snap-grid, Tap-to-Connect wiring validator,
@@ -19,8 +22,23 @@ class BlueprintEditor {
     var isSandbox: Boolean = false
 
     var gravity: GravityPreset = GravityPreset.EARTH
+        set(value) {
+            if (field != value) {
+                field = value
+                revision++
+            }
+        }
     var airPressure: AirPressurePreset = AirPressurePreset.NORMAL
+        set(value) {
+            if (field != value) {
+                field = value
+                revision++
+            }
+        }
     var backdrop: BackdropTheme = BackdropTheme.WOOD
+
+    var revision: Long = 0L
+        private set
 
     private val initialPartsBin = LinkedHashMap<PartType, Int>()
     private val undoStack = ArrayDeque<BlueprintMemento>(WorkshopConstants.MAX_UNDO_STEPS + 1)
@@ -67,6 +85,7 @@ class BlueprintEditor {
         gravity = puzzle.gravity
         airPressure = puzzle.airPressure
         backdrop = puzzle.backdrop
+        revision++
     }
 
     fun loadSandbox(blueprint: WorkshopBlueprint? = null) {
@@ -94,6 +113,7 @@ class BlueprintEditor {
             backdrop = BackdropTheme.WOOD
         }
         selectedPartId = null
+        revision++
     }
 
     fun snapshotBlueprint(): WorkshopBlueprint = WorkshopBlueprint(
@@ -123,6 +143,47 @@ class BlueprintEditor {
             PartType.SANDBOX_PARTS.map { it to 99 }
         } else {
             initialPartsBin.entries.map { it.key to binCountRemaining(it.key) }
+        }
+    }
+
+    /**
+     * Zero-allocation parts dock population for the render & hit-test paths.
+     */
+    fun fillDockEntries(
+        outTypes: Array<PartType?>,
+        outCounts: IntArray,
+        sandboxPage: Int = 0,
+    ): Int {
+        if (isSandbox) {
+            val all = PartType.SANDBOX_PARTS
+            val perPage = 10
+            val start = (sandboxPage * perPage).coerceIn(0, (all.size - 1).coerceAtLeast(0))
+            val end = (start + perPage).coerceAtMost(all.size)
+            var count = 0
+            for (i in start until end) {
+                if (count >= outTypes.size) break
+                outTypes[count] = all[i]
+                outCounts[count] = 99
+                count++
+            }
+            for (i in count until outTypes.size) {
+                outTypes[i] = null
+                outCounts[i] = 0
+            }
+            return count
+        } else {
+            var count = 0
+            for (entry in initialPartsBin.entries) {
+                if (count >= outTypes.size) break
+                outTypes[count] = entry.key
+                outCounts[count] = binCountRemaining(entry.key)
+                count++
+            }
+            for (i in count until outTypes.size) {
+                outTypes[i] = null
+                outCounts[i] = 0
+            }
+            return count
         }
     }
 
@@ -172,6 +233,7 @@ class BlueprintEditor {
         nextPartId = m.nextPartId
         nextConnectorId = m.nextConnectorId
         selectedPartId = m.selectedPartId
+        revision++
     }
 
     fun snapAndClampPosition(type: PartType, rawX: Float, rawY: Float): Pair<Float, Float> {
@@ -207,6 +269,7 @@ class BlueprintEditor {
         )
         parts.add(part)
         selectedPartId = part.id
+        revision++
         return part
     }
 
@@ -221,9 +284,14 @@ class BlueprintEditor {
         }
         val hw = if (part.type.isCircle) part.type.radius else part.effectiveWidth * 0.5f
         val hh = if (part.type.isCircle) part.type.radius else part.effectiveHeight * 0.5f
-        part.x = x.coerceIn(WorkshopConstants.PLAYFIELD_LEFT + hw, WorkshopConstants.PLAYFIELD_RIGHT - hw)
-        part.y = y.coerceIn(WorkshopConstants.PLAYFIELD_BOTTOM + hh, WorkshopConstants.PLAYFIELD_TOP - hh)
-        refreshConnectorLengthsForPart(partId)
+        val newX = x.coerceIn(WorkshopConstants.PLAYFIELD_LEFT + hw, WorkshopConstants.PLAYFIELD_RIGHT - hw)
+        val newY = y.coerceIn(WorkshopConstants.PLAYFIELD_BOTTOM + hh, WorkshopConstants.PLAYFIELD_TOP - hh)
+        if (newX != part.x || newY != part.y) {
+            part.x = newX
+            part.y = newY
+            refreshConnectorLengthsForPart(partId)
+            revision++
+        }
         return true
     }
 
@@ -242,6 +310,7 @@ class BlueprintEditor {
         val next = part.angleDeg + deltaDeg
         part.angleDeg = wrapOrClampAngle(part.type, next)
         refreshConnectorLengthsForPart(id)
+        revision++
         return true
     }
 
@@ -251,6 +320,7 @@ class BlueprintEditor {
         if (!part.type.flippable) return false
         pushUndoCheckpoint()
         part.flipped = !part.flipped
+        revision++
         return true
     }
 
@@ -265,20 +335,41 @@ class BlueprintEditor {
         parts.remove(part)
         connectors.removeAll { it.fromPartId == partId || it.toPartId == partId || partId in it.pulleyIds }
         if (selectedPartId == partId) selectedPartId = null
+        revision++
         return true
     }
 
     fun selectedPart(): PlacedPart? = selectedPartId?.let { id -> parts.firstOrNull { it.id == id } }
 
     fun findPartAt(wx: Float, wy: Float, preferEditable: Boolean = true): PlacedPart? {
-        val ordered = if (preferEditable) parts.sortedBy { if (it.locked) 1 else 0 } else parts
-        for (p in ordered.reversed()) {
-            val hitR = maxOf(24f, p.effectiveWidth * 0.55f, p.effectiveHeight * 0.55f, p.type.radius + 8f)
-            if (abs(wx - p.x) <= hitR && abs(wy - p.y) <= hitR) {
-                return p
+        if (preferEditable) {
+            for (i in parts.lastIndex downTo 0) {
+                val p = parts[i]
+                if (!p.locked && isPointInsidePartHitBox(p, wx, wy)) return p
             }
         }
+        for (i in parts.lastIndex downTo 0) {
+            val p = parts[i]
+            if ((!preferEditable || p.locked) && isPointInsidePartHitBox(p, wx, wy)) return p
+        }
         return null
+    }
+
+    private fun isPointInsidePartHitBox(p: PlacedPart, wx: Float, wy: Float): Boolean {
+        val dx = wx - p.x
+        val dy = wy - p.y
+        if (p.type.isCircle) {
+            val r = maxOf(24f, p.type.radius + 8f)
+            return dx * dx + dy * dy <= r * r
+        }
+        val rad = p.angleDeg * (PI.toFloat() / 180f)
+        val c = cos(rad)
+        val s = sin(rad)
+        val lx = dx * c + dy * s
+        val ly = -dx * s + dy * c
+        val halfW = maxOf(24f, p.effectiveWidth * 0.5f + 6f)
+        val halfH = maxOf(24f, p.effectiveHeight * 0.5f + 6f)
+        return abs(lx) <= halfW && abs(ly) <= halfH
     }
 
     // --- Tap-to-Connect Wiring ---
@@ -316,27 +407,39 @@ class BlueprintEditor {
     fun isWiringActive(): Boolean = pendingWireType != null
 
     fun compatibleTargetPartIds(): Set<Int> {
-        val wireType = pendingWireType ?: return emptySet()
-        val fromId = pendingFromPartId
         val result = HashSet<Int>()
+        fillCompatibleTargetPartIds(result)
+        return result
+    }
+
+    fun fillCompatibleTargetPartIds(out: MutableSet<Int>) {
+        out.clear()
+        val wireType = pendingWireType ?: return
+        val fromId = pendingFromPartId
+        val srcPart = if (fromId != null) parts.firstOrNull { it.id == fromId } else null
         for (p in parts) {
             if (p.id == fromId) continue
             if (fromId != null && wireType == ConnectorType.ROPE && p.type == PartType.PULLEY && p.id !in pendingPulleyIds) {
-                result.add(p.id)
+                out.add(p.id)
                 continue
             }
-            val hasSocket = p.type.sockets.any { socketMatchesConnector(it.type, wireType) }
+            var hasSocket = false
+            for (sock in p.type.sockets) {
+                if (socketMatchesConnector(sock.type, wireType)) {
+                    hasSocket = true
+                    break
+                }
+            }
             if (!hasSocket) continue
             if (fromId != null && wireType == ConnectorType.FAN_BELT) {
-                val src = parts.firstOrNull { it.id == fromId } ?: continue
+                val src = srcPart ?: continue
                 if (hypot(p.x - src.x, p.y - src.y) > WorkshopConstants.MAX_FAN_BELT_DIST) continue
             }
-            if (fromId != null && wireType == ConnectorType.WIRE && !isValidWirePair(parts.firstOrNull { it.id == fromId }?.type, p.type)) {
+            if (fromId != null && wireType == ConnectorType.WIRE && !isValidWirePair(srcPart?.type, p.type)) {
                 continue
             }
-            result.add(p.id)
+            out.add(p.id)
         }
-        return result
     }
 
     fun tapPartForWiring(partId: Int, tapX: Float = 0f, tapY: Float = 0f): ConnectorEdge? {
@@ -425,6 +528,7 @@ class BlueprintEditor {
         )
         edge.restLength = ConnectorGraph.computePolylineLength(edge, byId).coerceAtLeast(16f)
         connectors.add(edge)
+        revision++
         return edge
     }
 
@@ -455,9 +559,11 @@ class BlueprintEditor {
 
     private fun isValidWirePair(a: PartType?, b: PartType?): Boolean {
         if (a == null || b == null) return false
-        val pair = setOf(a, b)
-        return PartType.WALL_SWITCH in pair ||
-            (PartType.WORKSHOP_LAMP in pair && (PartType.HAMSTER_WHEEL in pair || PartType.ELECTRIC_MOTOR in pair))
+        if (a == PartType.WALL_SWITCH || b == PartType.WALL_SWITCH) return true
+        val hasLamp = a == PartType.WORKSHOP_LAMP || b == PartType.WORKSHOP_LAMP
+        if (!hasLamp) return false
+        val other = if (a == PartType.WORKSHOP_LAMP) b else a
+        return other == PartType.HAMSTER_WHEEL || other == PartType.ELECTRIC_MOTOR
     }
 
     private fun clampAngle(type: PartType, angle: Float): Float =

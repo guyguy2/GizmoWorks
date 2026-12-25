@@ -1,6 +1,7 @@
 package com.happypuppy.gizmoworks.ui
 
 import kotlin.math.pow
+import kotlin.math.sin
 
 /**
  * Pure-Kotlin Option A dark-first color tokens and WCAG contrast calculator.
@@ -47,14 +48,35 @@ object WorkshopTheme {
 }
 
 /**
+ * Pure-Kotlin reduced-motion visual policy shared between [ContraptionRenderer]
+ * and JVM unit tests (zero android.* or com.badlogic.gdx.* imports).
+ */
+object WorkshopMotionPolicy {
+    fun allowParticles(reducedMotion: Boolean): Boolean = !reducedMotion
+
+    fun socketPulseOffset(animClock: Float, reducedMotion: Boolean): Float =
+        if (reducedMotion) 0f else 4f * sin((animClock * 7f).toDouble()).toFloat()
+
+    fun windStreamlinePhase(animClock: Float, index: Int, reducedMotion: Boolean): Float =
+        if (reducedMotion) ((index * 0.25f) % 1f) else ((animClock * 1.9f + index * 0.25f) % 1f)
+
+    fun fanBladeAngle(baseAngleDeg: Float, animClock: Float, powered: Boolean, reducedMotion: Boolean): Float =
+        if (powered && !reducedMotion) animClock * 720f else baseAngleDeg
+
+    fun isAlternateAnimationFrame(animClock: Float, hz: Float, active: Boolean, reducedMotion: Boolean): Boolean =
+        active && !reducedMotion && ((animClock * hz).toInt() % 2 != 0)
+}
+
+/**
  * Pure-Kotlin accessibility & minimum touch-target contract for Workshop controls.
+ * At Pixel_10 landscape height (411.4 dp mapped to 540 virtual units), 64u ~= 48.8 dp >= 48 dp.
  */
 data class UiControlSpec(
     val id: String,
     val contentDescription: String,
     val iconOnly: Boolean,
-    val minWidth: Float = 48f,
-    val minHeight: Float = 48f,
+    val minWidth: Float = WorkshopUiControls.MIN_TOUCH_TARGET,
+    val minHeight: Float = WorkshopUiControls.MIN_TOUCH_TARGET,
 )
 
 /**
@@ -62,12 +84,15 @@ data class UiControlSpec(
  * and shared HUD sizing metrics (zero android.* or com.badlogic.gdx.* imports).
  */
 object WorkshopUiControls {
-    const val MIN_TOUCH_TARGET = 48f
-    const val TOP_HUD_BTN_SIZE = 48f
-    const val TOP_HUD_PLAY_W = 64f
-    const val TOP_HUD_GAP = 8f
+    /** 64 virtual units = 48.76 dp on 411.4 dp landscape phones (Pixel_10), meeting >= 48 dp. */
+    const val MIN_TOUCH_TARGET = 64f
+    const val TOP_HUD_BTN_SIZE = 64f
+    const val TOP_HUD_BTN_VISUAL_H = 48f
+    const val TOP_HUD_PLAY_W = 68f
+    const val TOP_HUD_GAP = 6f
     const val TOP_HUD_RIGHT_MARGIN = 8f
     const val TOP_HUD_TITLE_MIN_WIDTH = 360f
+    const val TOP_HUD_SANDBOX_TITLE_MIN_WIDTH = 240f
 
     // Top Workshop HUD
     val PLAY_STOP = UiControlSpec("play_stop", "Play simulation", iconOnly = true, minWidth = TOP_HUD_PLAY_W, minHeight = MIN_TOUCH_TARGET)
@@ -78,7 +103,7 @@ object WorkshopUiControls {
     val GRID = UiControlSpec("grid", "Toggle snap grid", iconOnly = true)
     val FIT = UiControlSpec("fit", "Fit camera", iconOnly = true)
     val HINT = UiControlSpec("hint", "Hint", iconOnly = true)
-    val BLUEPRINT = UiControlSpec("blueprint", "Toggle blueprint ghost", iconOnly = true, minWidth = 52f, minHeight = MIN_TOUCH_TARGET)
+    val BLUEPRINT = UiControlSpec("blueprint", "Toggle blueprint ghost", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
     val DISMISS_HINT = UiControlSpec("dismiss_hint", "Dismiss hint", iconOnly = true)
     val ENV = UiControlSpec("env", "Sandbox environment", iconOnly = true)
     val SLOTS = UiControlSpec("slots", "Sandbox save slots", iconOnly = true)
@@ -96,28 +121,28 @@ object WorkshopUiControls {
     val DELETE = UiControlSpec("delete", "Delete selected part", iconOnly = true)
 
     // Parts Dock
-    val DOCK_PREV = UiControlSpec("dock_prev", "Previous parts page", iconOnly = true, minWidth = 64f, minHeight = MIN_TOUCH_TARGET)
-    val DOCK_NEXT = UiControlSpec("dock_next", "Next parts page", iconOnly = true, minWidth = 64f, minHeight = MIN_TOUCH_TARGET)
+    val DOCK_PREV = UiControlSpec("dock_prev", "Previous parts page", iconOnly = true, minWidth = 72f, minHeight = MIN_TOUCH_TARGET)
+    val DOCK_NEXT = UiControlSpec("dock_next", "Next parts page", iconOnly = true, minWidth = 72f, minHeight = MIN_TOUCH_TARGET)
 
     // Title Utility Bar & Navigation
-    val HELP = UiControlSpec("help", "How to tinker", iconOnly = true, minWidth = 84f, minHeight = 52f)
-    val SETTINGS = UiControlSpec("settings", "Settings", iconOnly = true, minWidth = 84f, minHeight = 52f)
-    val INFO = UiControlSpec("info", "About", iconOnly = true, minWidth = 84f, minHeight = 52f)
-    val BACK = UiControlSpec("back", "Back", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
+    val HELP = UiControlSpec("help", "How to tinker", iconOnly = true, minWidth = 84f, minHeight = MIN_TOUCH_TARGET)
+    val SETTINGS = UiControlSpec("settings", "Settings", iconOnly = true, minWidth = 84f, minHeight = MIN_TOUCH_TARGET)
+    val INFO = UiControlSpec("info", "About", iconOnly = true, minWidth = 84f, minHeight = MIN_TOUCH_TARGET)
+    val BACK = UiControlSpec("back", "Back", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
 
     // Pause & Solved Modals
-    val RESUME = UiControlSpec("resume", "Resume", iconOnly = true, minWidth = 240f, minHeight = 56f)
-    val RESET = UiControlSpec("reset", "Reset blueprint", iconOnly = true, minWidth = 56f, minHeight = 56f)
-    val CHAPTERS = UiControlSpec("chapters", "Chapters", iconOnly = true, minWidth = 56f, minHeight = 56f)
-    val HOME = UiControlSpec("home", "Home", iconOnly = true, minWidth = 56f, minHeight = 56f)
-    val NEXT = UiControlSpec("next", "Next puzzle", iconOnly = true, minWidth = 240f, minHeight = 56f)
-    val REPLAY = UiControlSpec("replay", "Replay puzzle", iconOnly = true, minWidth = 108f, minHeight = 52f)
-    val EDIT_BLUEPRINT = UiControlSpec("edit_blueprint", "Edit blueprint", iconOnly = true, minWidth = 108f, minHeight = 52f)
+    val RESUME = UiControlSpec("resume", "Resume", iconOnly = true, minWidth = 240f, minHeight = MIN_TOUCH_TARGET)
+    val RESET = UiControlSpec("reset", "Reset blueprint", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+    val CHAPTERS = UiControlSpec("chapters", "Chapters", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+    val HOME = UiControlSpec("home", "Home", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+    val NEXT = UiControlSpec("next", "Next puzzle", iconOnly = true, minWidth = 240f, minHeight = MIN_TOUCH_TARGET)
+    val REPLAY = UiControlSpec("replay", "Replay puzzle", iconOnly = true, minWidth = 116f, minHeight = MIN_TOUCH_TARGET)
+    val EDIT_BLUEPRINT = UiControlSpec("edit_blueprint", "Edit blueprint", iconOnly = true, minWidth = 116f, minHeight = MIN_TOUCH_TARGET)
 
     // Sheet Controls
-    val CLOSE = UiControlSpec("close", "Close", iconOnly = true, minWidth = 52f, minHeight = MIN_TOUCH_TARGET)
-    val SAVE_SLOT = UiControlSpec("save_slot", "Save to slot", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
-    val LOAD_SLOT = UiControlSpec("load_slot", "Load from slot", iconOnly = true, minWidth = 56f, minHeight = MIN_TOUCH_TARGET)
+    val CLOSE = UiControlSpec("close", "Close", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+    val SAVE_SLOT = UiControlSpec("save_slot", "Save to slot", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
+    val LOAD_SLOT = UiControlSpec("load_slot", "Load from slot", iconOnly = true, minWidth = MIN_TOUCH_TARGET, minHeight = MIN_TOUCH_TARGET)
 
     val ALL: List<UiControlSpec> = listOf(
         PLAY_STOP,
@@ -168,8 +193,13 @@ object WorkshopUiControls {
      * Pure-Kotlin top HUD geometry check matching WorkshopHudAndModals.layoutTopHud().
      * Returns the left X coordinate of the leftmost button on the top HUD bar.
      */
-    fun topHudLeftmostButtonX(worldW: Float, sandboxMode: Boolean, isZoomed: Boolean): Float {
-        var x = worldW - TOP_HUD_RIGHT_MARGIN
+    fun topHudLeftmostButtonX(
+        worldW: Float,
+        sandboxMode: Boolean,
+        isZoomed: Boolean,
+        safeRight: Float = 0f,
+    ): Float {
+        var x = worldW - safeRight - TOP_HUD_RIGHT_MARGIN
         x -= TOP_HUD_BTN_SIZE // Pause
         x -= TOP_HUD_GAP + TOP_HUD_PLAY_W // Play/Stop
         x -= TOP_HUD_GAP + TOP_HUD_BTN_SIZE // Speed

@@ -1,7 +1,9 @@
 package com.happypuppy.gizmoworks.sim
 
 import com.happypuppy.gizmoworks.ui.StartupSplashController
+import com.happypuppy.gizmoworks.ui.WorkshopMotionPolicy
 import com.happypuppy.gizmoworks.ui.WorkshopTheme
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,5 +82,61 @@ class ThemeContrastTest {
 
         assertTrue(splash.skip())
         assertFalse(splash.isActive)
+    }
+
+    @Test
+    fun startupSplashRevealsUnderlyingTitleScreenDuringSecondHalfOfFadeOut() {
+        val splash = StartupSplashController()
+        // Advance through fade-in (0.22s) + hold (0.90s) + first quarter of fade-out (0.07s) = 1.19s
+        repeat(24) { splash.step(0.05f, reducedMotion = false) } // 1.20s
+        assertTrue(splash.isActive)
+        assertFalse("Underlying screen must stay hidden before midpoint of fade-out", splash.isRevealingUnderlying)
+
+        // Advance into second half of fade-out (1.26s..1.40s)
+        repeat(2) { splash.step(0.05f, reducedMotion = false) } // 1.30s
+        assertTrue("Splash must still be active during backdrop fade-out", splash.isActive)
+        assertTrue("Splash must reveal underlying Title Screen during second half of fade-out", splash.isRevealingUnderlying)
+
+        val cwd = File(System.getProperty("user.dir") ?: ".")
+        val appDir = if (File(cwd, "src/main/java").exists()) cwd else File(cwd, "app")
+        val hudSrc = File(appDir, "src/main/java/com/happypuppy/gizmoworks/ui/WorkshopHudAndModals.kt").readText()
+        assertTrue(
+            "WorkshopHudAndModals must render underlying title screen when splash.isRevealingUnderlying",
+            hudSrc.contains("if (splash.isRevealingUnderlying)") && hudSrc.contains("renderTitleScreen"),
+        )
+    }
+
+    @Test
+    fun interactiveButtonActiveAndInactiveColorPairsMeetWcagContrast() {
+        val pairs = listOf(
+            "LINK inactive" to (WorkshopTheme.ACCENT_PRIMARY to WorkshopTheme.SURFACE_CARD_ELEVATED),
+            "LINK active" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_PRIMARY),
+            "GRID active" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_PRIMARY),
+            "HINT/SPEED active" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_WARN),
+            "PLAY active" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_SUCCESS),
+            "STOP/DELETE active" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_DANGER),
+            "DOCK connector active badge" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_PRIMARY),
+            "Settings pill ON" to (WorkshopTheme.TEXT_ON_ACCENT to WorkshopTheme.ACCENT_PRIMARY),
+            "Settings pill OFF" to (WorkshopTheme.TEXT_SECONDARY to WorkshopTheme.BG_CANVAS),
+        )
+        for ((name, pair) in pairs) {
+            val ratio = WorkshopTheme.contrastRatio(pair.first, pair.second)
+            assertTrue("$name contrast ratio=$ratio < 4.5", ratio >= 4.5)
+        }
+    }
+
+    @Test
+    fun reducedMotionPolicySuppressesParticlesPulsesScrollAndHighFreqFlicker() {
+        assertFalse(WorkshopMotionPolicy.allowParticles(reducedMotion = true))
+        assertTrue(WorkshopMotionPolicy.allowParticles(reducedMotion = false))
+
+        assertEquals(0f, WorkshopMotionPolicy.socketPulseOffset(1.23f, reducedMotion = true), 0.0001f)
+        assertEquals(0.25f, WorkshopMotionPolicy.windStreamlinePhase(5.0f, 1, reducedMotion = true), 0.0001f)
+        assertEquals(30f, WorkshopMotionPolicy.fanBladeAngle(30f, 2.5f, powered = true, reducedMotion = true), 0.0001f)
+        assertFalse(WorkshopMotionPolicy.isAlternateAnimationFrame(0.15f, 12f, active = true, reducedMotion = true))
+
+        // Active motion when reducedMotion is false
+        assertTrue(WorkshopMotionPolicy.fanBladeAngle(30f, 2.5f, powered = true, reducedMotion = false) != 30f)
+        assertTrue(WorkshopMotionPolicy.isAlternateAnimationFrame(0.10f, 12f, active = true, reducedMotion = false))
     }
 }

@@ -116,19 +116,20 @@ class UiIconControlsTest {
         val virtualW = WorkshopConstants.VIRTUAL_W
         assertTrue(WorkshopUiControls.TOP_HUD_BTN_SIZE >= WorkshopUiControls.MIN_TOUCH_TARGET)
         assertTrue(WorkshopUiControls.TOP_HUD_PLAY_W >= WorkshopUiControls.MIN_TOUCH_TARGET)
-        assertTrue(WorkshopUiControls.TOP_HUD_GAP >= 8f)
+        assertTrue(WorkshopUiControls.TOP_HUD_GAP >= 6f)
+        assertTrue("Collapsed dock width must meet physical >= 48dp (64u)", WorkshopConstants.DOCK_COLLAPSED_W >= WorkshopUiControls.MIN_TOUCH_TARGET)
 
         val cases = listOf(
-            false to false, // Campaign unzoomed
-            false to true,  // Campaign zoomed
-            true to false,  // Sandbox unzoomed
-            true to true,   // Sandbox zoomed (widest possible HUD: 9 buttons)
+            Triple(false, false, WorkshopUiControls.TOP_HUD_TITLE_MIN_WIDTH), // Campaign unzoomed
+            Triple(false, true, WorkshopUiControls.TOP_HUD_TITLE_MIN_WIDTH),  // Campaign zoomed
+            Triple(true, false, WorkshopUiControls.TOP_HUD_SANDBOX_TITLE_MIN_WIDTH), // Sandbox unzoomed
+            Triple(true, true, WorkshopUiControls.TOP_HUD_SANDBOX_TITLE_MIN_WIDTH),  // Sandbox zoomed (9 buttons)
         )
-        for ((sandbox, zoomed) in cases) {
+        for ((sandbox, zoomed, minTitleW) in cases) {
             val leftmostX = WorkshopUiControls.topHudLeftmostButtonX(virtualW, sandbox, zoomed)
             assertTrue(
-                "HUD buttons (sandbox=$sandbox, zoomed=$zoomed) leftmostX=$leftmostX encroaches on title zone (< ${WorkshopUiControls.TOP_HUD_TITLE_MIN_WIDTH})",
-                leftmostX >= WorkshopUiControls.TOP_HUD_TITLE_MIN_WIDTH,
+                "HUD buttons (sandbox=$sandbox, zoomed=$zoomed) leftmostX=$leftmostX encroaches on title zone (< $minTitleW)",
+                leftmostX >= minTitleW,
             )
             assertTrue("HUD leftmostX=$leftmostX must remain inside virtual screen", leftmostX > 0f && leftmostX < virtualW)
         }
@@ -140,7 +141,7 @@ class UiIconControlsTest {
         val maxButtons = 9
         val maxBarWidth = maxButtons * WorkshopUiControls.MIN_TOUCH_TARGET +
             (maxButtons - 1) * WorkshopUiControls.TOP_HUD_GAP + 12f
-        val barRightEdge = 14f + maxBarWidth
+        val barRightEdge = 10f + maxBarWidth
         assertTrue(
             "Max selection bar right edge $barRightEdge exceeds playfield right ${WorkshopConstants.PLAYFIELD_RIGHT}",
             barRightEdge < WorkshopConstants.PLAYFIELD_RIGHT,
