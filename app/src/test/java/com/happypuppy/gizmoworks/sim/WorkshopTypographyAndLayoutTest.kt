@@ -427,7 +427,7 @@ class WorkshopTypographyAndLayoutTest {
 
         val stepTitles = listOf("1. PLACE & NUDGE", "2. TAP TO CONNECT", "3. PULL PLAY LEVER")
         val line1s = listOf("Drag parts from right bin.", "Tap Rope/Belt or Link icon.", "Tap Play to test physics.")
-        val line2s = listOf("+44u thumb offset & 4u pad.", "Tap Source -> Pulley -> Goal.", "Stop resets cleanly at 0 ms.")
+        val line2s = listOf("+44u thumb offset & 4u pad.", "Tap Source, Pulley, then Goal.", "Stop resets cleanly at 0 ms.")
         for (i in 0 until 3) {
             val sc = h.stepCards[i]
             val icon = HitRect(sc.centerX - 18f, h.iconY - 18f, 36f, 36f)
@@ -583,8 +583,8 @@ class WorkshopTypographyAndLayoutTest {
 
         // Wiring prompt pills stay inside playfield
         val wiringPrompts = listOf(
-            "TAP SOURCE -> PULLEY -> TARGET SOCKET",
-            "TAP SOURCE -> TARGET BELT SOCKET",
+            "TAP SOURCE, PULLEY, THEN TARGET",
+            "TAP SOURCE, THEN TARGET SOCKET",
             "TAP SWITCH / MOTOR / LAMP SOCKET",
         )
         for (prompt in wiringPrompts) {

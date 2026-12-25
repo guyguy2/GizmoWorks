@@ -108,6 +108,7 @@ class WorkshopSprites {
     val icSoundOn: Texture = loadPixelTex("sprites/ic_sound_on.png")
     val icSoundOff: Texture = loadPixelTex("sprites/ic_sound_off.png")
     val icMusic: Texture = loadPixelTex("sprites/ic_music.png")
+    val icMusicOff: Texture = loadPixelTex("sprites/ic_music_off.png")
     val icHaptics: Texture = loadPixelTex("sprites/ic_haptics.png")
     val icToolbox: Texture = loadPixelTex("sprites/ic_toolbox.png")
     val icTrajectory: Texture = loadPixelTex("sprites/ic_trajectory.png")
@@ -128,7 +129,7 @@ class WorkshopSprites {
                 icEnv, icSlots, icLoad, icSpeed, icRotCcw, icRotCw, icFlip, icArrowLeft,
                 icArrowRight, icArrowUp, icArrowDown, icLink, icDelete, icSettings, icHelp,
                 icInfo, icHome, icBack, icNext, icReset, icChapters, icClose, icCheck,
-                icWrench, icStarFilled, icStarEmpty, icSoundOn, icSoundOff, icMusic,
+                icWrench, icStarFilled, icStarEmpty, icSoundOn, icSoundOff, icMusic, icMusicOff,
                 icHaptics, icToolbox, icTrajectory, icMotion,
             )
         )

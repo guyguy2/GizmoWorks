@@ -163,4 +163,28 @@ class UiIconControlsTest {
             assertTrue("Missing asset referenced in WorkshopSprites.kt: $relPath", assetFile.exists() && assetFile.length() > 0L)
         }
     }
+
+    @Test
+    fun musicAndSoundTogglesUseDistinctMutedIconsAndNoRawAsciiArrowsRemain() {
+        val cwd = File(System.getProperty("user.dir") ?: ".")
+        val appDir = if (File(cwd, "src/main/assets").exists()) cwd else File(cwd, "app")
+        val musicOn = File(appDir, "src/main/assets/sprites/ic_music.png")
+        val musicOff = File(appDir, "src/main/assets/sprites/ic_music_off.png")
+        assertTrue("ic_music_off.png must exist", musicOff.exists() && musicOff.length() > 0L)
+        assertTrue("ic_music_off.png must differ visually from ic_music.png", !musicOn.readBytes().contentEquals(musicOff.readBytes()))
+
+        val hudSrc = File(appDir, "src/main/java/com/happypuppy/gizmoworks/ui/WorkshopHudAndModals.kt").readText()
+        assertTrue(
+            "Settings SOUND FX row must swap icSoundOn / icSoundOff",
+            hudSrc.contains("if (s.soundEnabled) sprites.icSoundOn else sprites.icSoundOff"),
+        )
+        assertTrue(
+            "Settings MUSIC row must swap icMusic / icMusicOff",
+            hudSrc.contains("if (s.musicEnabled) sprites.icMusic else sprites.icMusicOff"),
+        )
+        assertTrue(
+            "WorkshopHudAndModals.kt must not contain raw ASCII '->' arrows inside UI strings",
+            !Regex("\"[^\"\\r\\n]*->[^\"\\r\\n]*\"").containsMatchIn(hudSrc),
+        )
+    }
 }

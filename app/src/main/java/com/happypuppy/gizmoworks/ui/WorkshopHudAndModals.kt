@@ -1014,8 +1014,8 @@ class WorkshopHudAndModals(
         // Wiring prompt backdrop pill (high-contrast over every workshop scene)
         val wiringLabel = if (!isSim && engine.editor.isWiringActive()) {
             when (engine.editor.pendingWireType) {
-                ConnectorType.ROPE -> "TAP SOURCE -> PULLEY -> TARGET SOCKET"
-                ConnectorType.FAN_BELT -> "TAP SOURCE -> TARGET BELT SOCKET"
+                ConnectorType.ROPE -> "TAP SOURCE, PULLEY, THEN TARGET"
+                ConnectorType.FAN_BELT -> "TAP SOURCE, THEN TARGET SOCKET"
                 ConnectorType.WIRE -> "TAP SWITCH / MOTOR / LAMP SOCKET"
                 null -> null
             }
@@ -1722,7 +1722,7 @@ class WorkshopHudAndModals(
             val r = setRows[i]
             val icon = when (i) {
                 0 -> if (s.soundEnabled) sprites.icSoundOn else sprites.icSoundOff
-                1 -> sprites.icMusic
+                1 -> if (s.musicEnabled) sprites.icMusic else sprites.icMusicOff
                 2 -> sprites.icHaptics
                 3 -> sprites.icTrajectory
                 4 -> sprites.icGrid
@@ -1996,6 +1996,6 @@ class WorkshopHudAndModals(
         )
         val HOW_TO_TITLES = arrayOf("1. PLACE & NUDGE", "2. TAP TO CONNECT", "3. PULL PLAY LEVER")
         val HOW_TO_LINE1 = arrayOf("Drag parts from right bin.", "Tap Rope/Belt or Link icon.", "Tap Play to test physics.")
-        val HOW_TO_LINE2 = arrayOf("+44u thumb offset & 4u pad.", "Tap Source -> Pulley -> Goal.", "Stop resets cleanly at 0 ms.")
+        val HOW_TO_LINE2 = arrayOf("+44u thumb offset & 4u pad.", "Tap Source, Pulley, then Goal.", "Stop resets cleanly at 0 ms.")
     }
 }
